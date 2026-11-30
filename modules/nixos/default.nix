@@ -8,7 +8,6 @@ to all NixOS hosts, serving as the counterpart to `modules/darwin/default.nix`.
 It focuses on essential NixOS system services, security, and optimization.
 */
 {
-  config,
   lib,
   pkgs,
   myvars,

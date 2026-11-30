@@ -57,7 +57,7 @@ show-system:
 # Show detected platform and hostname information
 show-platform:
     @echo "Platform: {{os_type}}"
-    @echo "Hostname: {{default_system}}" 
+    @echo "Hostname: {{default_system}}"
     @echo "Full hostname: `hostname`"
     @if [ "{{os_type}}" = "Darwin" ]; then echo "Using: darwin-rebuild commands"; else echo "Using: nixos-rebuild commands"; fi
 
@@ -86,7 +86,7 @@ fmt:
 # Check nix files for issues
 lint:
     statix check .
-    deadnix --no-lambda-pattern-names .
+    deadnix --fail .
 
 # Format disks with disko
 format DISKS_FILE:

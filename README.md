@@ -146,7 +146,7 @@ Format, lint, and check code:
 ```bash
 alejandra .          # Format Nix code
 statix check .       # Lint Nix code
-deadnix -L .         # Find unused code (-L: allow unused argument-pattern names)
+deadnix --fail .     # Fail on unused code
 nix flake check      # Validate flake
 ```
 

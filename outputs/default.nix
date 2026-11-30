@@ -1,13 +1,6 @@
-{
-  self,
-  nixpkgs,
-  nixpkgs-unstable,
-  nix-darwin,
-  home-manager,
-  haumea,
-  ...
-} @ inputs: let
-  inherit (inputs.nixpkgs) lib;
+inputs: let
+  inherit (inputs) nixpkgs;
+  inherit (nixpkgs) lib;
   mylib = import ../lib {inherit lib;};
   myvars = import ../variables; # OUR variables, not ../vars
 

@@ -37,7 +37,7 @@ Extension Points:
 - macOS system integration modules
 - Performance optimizations for Apple hardware
 */
-{pkgs, myvars, ...}: {
+_: {
   imports = [
     # Import cross-platform GUI baseline (includes tui and base profiles)
     ../gui

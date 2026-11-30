@@ -21,8 +21,6 @@ Key focus areas:
 - Performance monitoring tools suitable for embedded systems
 */
 {
-  config,
-  lib,
   pkgs,
   pkgs-unstable,
   ...

@@ -154,7 +154,7 @@ nix eval --expr 'builtins.currentSystem'
    ```nix
    {
      inputs, lib, mylib, myvars, system, genSpecialArgs, ...
-   }@args:
+   }:
    let
      name = "{hostname}";
      modules = {
@@ -170,7 +170,9 @@ nix eval --expr 'builtins.currentSystem'
          "hosts/darwin-${name}/home.nix"
        ];
      };
-     systemArgs = modules // args;
+     systemArgs = modules // {
+       inherit inputs lib myvars system genSpecialArgs;
+     };
    in
    {
      darwinConfigurations.${name} = mylib.macosSystem systemArgs;
@@ -284,7 +286,7 @@ Follow the same steps as Apple Silicon, but create the outputs file in `outputs/
    ```nix
    {
      inputs, lib, mylib, myvars, system, genSpecialArgs, ...
-   }@args:
+   }:
    let
      name = "{hostname}";
      modules = {
@@ -299,7 +301,9 @@ Follow the same steps as Apple Silicon, but create the outputs file in `outputs/
          "hosts/linux-${name}/home.nix"
        ];
      };
-     systemArgs = modules // args;
+     systemArgs = modules // {
+       inherit inputs lib myvars system genSpecialArgs;
+     };
    in
    {
      nixosConfigurations.${name} = mylib.nixosSystem systemArgs;

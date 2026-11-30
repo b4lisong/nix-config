@@ -3,11 +3,7 @@ modules/base.nix
 
 Defines the common system-level configuration shared by both NixOS and Darwin
 */
-{
-  nixpkgs,
-  pkgs,
-  ...
-}: {
+{pkgs, ...}: {
   # Common enabled services
   services = {
     eternal-terminal = {

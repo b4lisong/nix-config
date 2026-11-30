@@ -1,5 +1,3 @@
-# haumea passes only the arguments named in this pattern, and `args` forwards
-# them to mylib.macosSystem, so the ones unused here must still be listed.
 {
   inputs,
   lib,
@@ -8,7 +6,7 @@
   system,
   genSpecialArgs,
   ...
-} @ args: let
+}: let
   name = "m5mba";
   modules = {
     darwin-modules =
@@ -27,7 +25,11 @@
       "hosts/darwin-${name}/home.nix"
     ];
   };
-  systemArgs = modules // args;
+  systemArgs =
+    modules
+    // {
+      inherit inputs lib myvars system genSpecialArgs;
+    };
 in {
   darwinConfigurations.${name} = mylib.macosSystem systemArgs;
 }

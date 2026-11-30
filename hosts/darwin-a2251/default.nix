@@ -25,11 +25,7 @@ Configuration Areas:
 - Environment variables for terminal integration
 - Host-specific system behavior customizations
 */
-{
-  myvars,
-  pkgs,
-  ...
-}: {
+{myvars, ...}: {
   # NOTE: imports are now handled by the outputs system
   # base.nix and modules/darwin are imported automatically
   # Variables are passed as myvars parameter

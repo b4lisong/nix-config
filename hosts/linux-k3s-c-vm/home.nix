@@ -1,9 +1,4 @@
-{
-  config,
-  pkgs,
-  lib,
-  ...
-}: {
+{lib, ...}: {
   # Include base profile for essential CLI tools and git configuration
   imports = [
     ../../home/profiles/base

@@ -33,7 +33,7 @@ Override Examples:
 - Application-specific settings can be fine-tuned per host
 - Work-specific configurations can override personal defaults
 */
-{lib, ...}: {
+_: {
   imports = [
     # Complete macOS desktop profile (includes base, tui, gui profiles)
     ../../home/profiles/darwin
