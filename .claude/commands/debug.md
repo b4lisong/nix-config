@@ -40,7 +40,7 @@ When you have a specific failing test - assumes Phase 1 is complete, starts with
 **Fast Track: `/debug --goto-fix "<hypothesis>"`**
 For experienced developers with strong hypothesis about root cause:
 - Still requires writing/updating the regression test (Phase 1)
-- Skips deep investigation (Phase 2) 
+- Skips deep investigation (Phase 2)
 - Proceeds directly to fix (Phase 3) and validation (Phase 4)
 
 **Investigation Only: `/debug investigate <symptoms>`**
@@ -58,7 +58,7 @@ Create tests for bugs that were fixed without proper test coverage:
 
 ### **Hypothesis-Driven Investigation**
 1. State hypothesis clearly
-2. Design tests to validate/invalidate hypothesis  
+2. Design tests to validate/invalidate hypothesis
 3. Gather evidence systematically
 4. Refine hypothesis based on evidence
 5. Repeat until confident in root cause
@@ -86,7 +86,7 @@ git blame <file>
 **Shotgun Debugging**: Making random changes hoping one will work
 - **Solution**: Follow systematic investigation before making changes
 
-**Fixing Symptoms**: Patching visible problems without understanding underlying cause  
+**Fixing Symptoms**: Patching visible problems without understanding underlying cause
 - **Solution**: Always trace to root cause before implementing fix
 
 **Skipping the Test**: Writing a fix without proving the bug exists and the fix works
@@ -165,7 +165,7 @@ The `/debug` command transforms reactive firefighting into systematic engineerin
 
 **TDD-First Quality Pipeline:**
 - **`/debug` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/debug` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/debug` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/debug` → `/ship`**: Create final commit with proper documentation
 **Quality Requirements**:
 - Follow all forbidden patterns from AGENTS.md

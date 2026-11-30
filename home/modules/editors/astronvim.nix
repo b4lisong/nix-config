@@ -9,39 +9,39 @@
   # Create a setup script that can be run independently
   astronvimSetupScript = pkgs.writeShellScriptBin "astronvim-setup" ''
     set -e
-    
+
     # Ensure all required commands are in PATH for systemd environment
     export PATH="${lib.makeBinPath [pkgs.coreutils pkgs.git pkgs.findutils pkgs.openssh]}:$PATH"
-    
+
     NVIM_CONFIG_DIR="$HOME/.config/nvim"
     SETUP_MARKER="$HOME/.config/astronvim-setup-done"
-    
+
     # Exit if already set up
     if [[ -f "$SETUP_MARKER" ]]; then
       echo "AstroNvim already set up (marker file exists)"
       exit 0
     fi
-    
+
     echo "=== AstroNvim Setup Starting ==="
-    
+
     # Ensure .config directory exists
     ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config"
-    
+
     echo "Checking directory: $NVIM_CONFIG_DIR"
-    
+
     # Only clone if the directory doesn't exist or is empty
     if [[ ! -d "$NVIM_CONFIG_DIR" ]] || [[ -z "$(${pkgs.coreutils}/bin/ls -A "$NVIM_CONFIG_DIR" 2>/dev/null)" ]]; then
       echo "Setting up AstroNvim from personal template..."
-      
+
       # Remove any existing directory to ensure clean setup
       ${pkgs.coreutils}/bin/rm -rf "$NVIM_CONFIG_DIR"
-      
+
       # Clone personal AstroNvim template
       if ${pkgs.git}/bin/git clone --depth 1 https://github.com/b4lisong/nvim.git "$NVIM_CONFIG_DIR"; then
         # Remove .git directory to make it a clean local copy
         ${pkgs.coreutils}/bin/rm -rf "$NVIM_CONFIG_DIR/.git"
         echo "✓ AstroNvim template successfully cloned to ~/.config/nvim"
-        
+
         # Create marker file to prevent future runs
         ${pkgs.coreutils}/bin/touch "$SETUP_MARKER"
         echo "✓ Setup marker created"
@@ -53,7 +53,7 @@
       echo "AstroNvim configuration already exists - creating marker to skip future runs"
       ${pkgs.coreutils}/bin/touch "$SETUP_MARKER"
     fi
-    
+
     echo "=== AstroNvim Setup Complete ==="
   '';
 in {
@@ -89,7 +89,7 @@ in {
 
   # Shell aliases for convenience
   programs.zsh.shellAliases = lib.mkIf config.programs.zsh.enable {
-    v = "vim";    # Keep traditional vim for quick edits
-    nv = "nvim";  # Neovim with AstroNvim configuration
+    v = "vim"; # Keep traditional vim for quick edits
+    nv = "nvim"; # Neovim with AstroNvim configuration
   };
 }

@@ -33,7 +33,7 @@ The systematic planning process analyzes requirements, identifies dependencies, 
 
 **Key Planning Principles:**
 - **Incremental Delivery**: Break large initiatives into manageable phases
-- **Risk Assessment**: Identify potential blockers and mitigation strategies  
+- **Risk Assessment**: Identify potential blockers and mitigation strategies
 - **Dependency Mapping**: Understand prerequisite relationships
 - **Success Metrics**: Define measurable outcomes for each phase
 - **Time Planning**: Estimate effort and development schedule
@@ -152,7 +152,7 @@ The systematic planning process analyzes requirements, identifies dependencies, 
 
 **TDD-First Quality Pipeline:**
 - **`/plan` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/plan` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/plan` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/plan` → `/ship`**: Create final commit with proper documentation
 
 **Quality Requirements**:

@@ -63,5 +63,4 @@ Examples of what this role might include when implemented:
     #   # Registry and distribution
     #   regctl # Container registry client
   ];
-
 }

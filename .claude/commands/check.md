@@ -108,7 +108,7 @@ The code is ready ONLY when every single check shows GREEN.
 
 **TDD-First Quality Pipeline:**
 - **`/check` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/check` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/check` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/check` → `/ship`**: Create final commit with proper documentation
 **Quality Requirements**:
 - Follow all forbidden patterns from AGENTS.md

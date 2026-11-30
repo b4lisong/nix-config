@@ -45,7 +45,7 @@ These commands embody our development philosophy:
 **Complete Feature Development (Recommended):**
 ```bash
 /dev "implement user authentication"   # Full TDD cycle
-/check                                 # Quality verification  
+/check                                 # Quality verification
 /ship "add JWT authentication"         # Professional commit
 ```
 

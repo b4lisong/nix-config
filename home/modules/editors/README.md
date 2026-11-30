@@ -657,7 +657,7 @@ To change from Catppuccin to another colorscheme:
 
 #### Plugins Not Loading
 **Symptoms**: Plugins appear to be configured but don't work
-**Solution**: 
+**Solution**:
 1. Check file mappings in `neovim.nix`
 2. Verify plugin files exist and are valid Lua
 3. Run `:Lazy` to check plugin status

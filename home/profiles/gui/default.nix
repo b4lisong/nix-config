@@ -20,7 +20,12 @@ Usage:
 This profile focuses on applications that work consistently across
 Linux and macOS, avoiding platform-specific implementations.
 */
-{pkgs, config, lib, ...}: {
+{
+  pkgs,
+  config,
+  lib,
+  ...
+}: {
   imports = [
     ../tui # Import TUI profile for CLI foundation
     ../../modules/terminal/kitty.nix # Cross-platform kitty terminal baseline

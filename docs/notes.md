@@ -94,7 +94,7 @@ bootstrap the machine as above.
    ```bash
    # From a Darwin machine with aarch64-linux binfmt support:
    nix build .#nixosConfigurations.rpi4b.config.system.build.sdImage
-   
+
    # Image will be created in result/sd-image/
    ```
 
@@ -102,7 +102,7 @@ bootstrap the machine as above.
    ```bash
    # Find SD card device
    diskutil list
-   
+
    # Flash image (replace /dev/diskX with your SD card)
    sudo dd if=result/sd-image/nixos-sd-image-*.img of=/dev/diskX bs=1M status=progress
    ```
@@ -112,7 +112,7 @@ bootstrap the machine as above.
    # Insert SD card into Pi and boot
    # Find Pi IP address (check router or use network scanner)
    ssh root@<pi-ip-address>
-   
+
    # Or if using .local resolution:
    ssh root@rpi4b.local
    ```
@@ -122,13 +122,13 @@ bootstrap the machine as above.
    # On the Pi (as root initially):
    nix-shell -p git --run "git clone https://github.com/b4lisong/nix-config.git"
    cd nix-config
-   
+
    # Apply full configuration
    nixos-rebuild switch --flake .#rpi4b
-   
+
    # Set user password
    passwd balisong
-   
+
    # Disable root SSH (edit system.nix and rebuild)
    # Change PermitRootLogin from "yes" to "no"
    ```
@@ -140,7 +140,7 @@ bootstrap the machine as above.
 - User automatically added to `gpio`, `i2c`, `spi` groups
 
 **Embedded Development Tools:**
-- Serial communication: `minicom`, `picocom`  
+- Serial communication: `minicom`, `picocom`
 - Hardware interfacing: `i2c-tools`
 - System monitoring: `iotop`, `bandwhich`, `htop`
 - Development: `gcc`, `gdb`, `python3`
@@ -201,7 +201,7 @@ The Pi configuration uses a modular architecture that enables easy customization
 # Remove dev role, add minimal networking
 imports = [
   ../../home/profiles/base
-  ../../home/profiles/tui  
+  ../../home/profiles/tui
   ../../home/roles/embedded
   # Skip heavy dev tools
 ];

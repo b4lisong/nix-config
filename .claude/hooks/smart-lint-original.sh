@@ -83,39 +83,39 @@ command_exists() {
 detect_project_type() {
     local project_type="unknown"
     local types=()
-    
+
     # Go project
     if [[ -f "go.mod" ]] || [[ -f "go.sum" ]] || [[ -n "$(find . -maxdepth 3 -name "*.go" -type f -print -quit 2>/dev/null)" ]]; then
         types+=("go")
     fi
-    
+
     # Python project
     if [[ -f "pyproject.toml" ]] || [[ -f "setup.py" ]] || [[ -f "requirements.txt" ]] || [[ -n "$(find . -maxdepth 3 -name "*.py" -type f -print -quit 2>/dev/null)" ]]; then
         types+=("python")
     fi
-    
+
     # JavaScript/TypeScript project
     if [[ -f "package.json" ]] || [[ -f "tsconfig.json" ]] || [[ -n "$(find . -maxdepth 3 \( -name "*.js" -o -name "*.ts" -o -name "*.jsx" -o -name "*.tsx" \) -type f -print -quit 2>/dev/null)" ]]; then
         types+=("javascript")
     fi
-    
+
     # Rust project
     if [[ -f "Cargo.toml" ]] || [[ -n "$(find . -maxdepth 3 -name "*.rs" -type f -print -quit 2>/dev/null)" ]]; then
         types+=("rust")
     fi
-    
+
     # Nix project
     if [[ -f "flake.nix" ]] || [[ -f "default.nix" ]] || [[ -f "shell.nix" ]]; then
         types+=("nix")
     fi
-    
+
     # Return primary type or "mixed" if multiple
     if [[ ${#types[@]} -eq 1 ]]; then
         project_type="${types[0]}"
     elif [[ ${#types[@]} -gt 1 ]]; then
         project_type="mixed:$(IFS=,; echo "${types[*]}")"
     fi
-    
+
     log_debug "Detected project type: $project_type"
     echo "$project_type"
 }
@@ -132,13 +132,13 @@ get_modified_files() {
 # Check if we should skip a file
 should_skip_file() {
     local file="$1"
-    
+
     # Check .claude-hooks-ignore if it exists
     if [[ -f ".claude-hooks-ignore" ]]; then
         while IFS= read -r pattern; do
             # Skip comments and empty lines
             [[ -z "$pattern" || "$pattern" =~ ^[[:space:]]*# ]] && continue
-            
+
             # Check if file matches pattern
             if [[ "$file" == $pattern ]]; then
                 log_debug "Skipping $file due to .claude-hooks-ignore pattern: $pattern"
@@ -146,13 +146,13 @@ should_skip_file() {
             fi
         done < ".claude-hooks-ignore"
     fi
-    
+
     # Check for inline skip comments
     if [[ -f "$file" ]] && head -n 5 "$file" 2>/dev/null | grep -q "claude-hooks-disable"; then
         log_debug "Skipping $file due to inline claude-hooks-disable comment"
         return 0
     fi
-    
+
     return 1
 }
 
@@ -166,7 +166,7 @@ declare -i CLAUDE_HOOKS_ERROR_COUNT=0
 add_summary() {
     local level="$1"
     local message="$2"
-    
+
     if [[ "$level" == "error" ]]; then
         CLAUDE_HOOKS_ERROR_COUNT+=1
         CLAUDE_HOOKS_SUMMARY+=("${RED}❌${NC} $message")
@@ -185,7 +185,7 @@ print_summary() {
                 echo -e "$item" >&2
             fi
         done
-        
+
         echo -e "\n${RED}Found $CLAUDE_HOOKS_ERROR_COUNT issue(s) that MUST be fixed!${NC}" >&2
         echo -e "${RED}════════════════════════════════════════════${NC}" >&2
         echo -e "${RED}❌ ALL ISSUES ARE BLOCKING ❌${NC}" >&2
@@ -204,14 +204,14 @@ load_config() {
     export CLAUDE_HOOKS_ENABLED="${CLAUDE_HOOKS_ENABLED:-true}"
     export CLAUDE_HOOKS_FAIL_FAST="${CLAUDE_HOOKS_FAIL_FAST:-false}"
     export CLAUDE_HOOKS_SHOW_TIMING="${CLAUDE_HOOKS_SHOW_TIMING:-false}"
-    
+
     # Language enables
     export CLAUDE_HOOKS_GO_ENABLED="${CLAUDE_HOOKS_GO_ENABLED:-true}"
     export CLAUDE_HOOKS_PYTHON_ENABLED="${CLAUDE_HOOKS_PYTHON_ENABLED:-true}"
     export CLAUDE_HOOKS_JS_ENABLED="${CLAUDE_HOOKS_JS_ENABLED:-true}"
     export CLAUDE_HOOKS_RUST_ENABLED="${CLAUDE_HOOKS_RUST_ENABLED:-true}"
     export CLAUDE_HOOKS_NIX_ENABLED="${CLAUDE_HOOKS_NIX_ENABLED:-true}"
-    
+
     # Project-specific overrides
     if [[ -f ".claude-hooks-config.sh" ]]; then
         source ".claude-hooks-config.sh" || {
@@ -219,7 +219,7 @@ load_config() {
             exit 2
         }
     fi
-    
+
     # Quick exit if hooks are disabled
     if [[ "$CLAUDE_HOOKS_ENABLED" != "true" ]]; then
         log_info "Claude hooks are disabled"
@@ -236,23 +236,23 @@ lint_go() {
         log_debug "Go linting disabled"
         return 0
     fi
-    
+
     log_info "Running Go formatting and linting..."
-    
+
     # Check if Makefile exists with fmt and lint targets
     if [[ -f "Makefile" ]]; then
         local has_fmt=$(grep -E "^fmt:" Makefile 2>/dev/null || echo "")
         local has_lint=$(grep -E "^lint:" Makefile 2>/dev/null || echo "")
-        
+
         if [[ -n "$has_fmt" && -n "$has_lint" ]]; then
             log_info "Using Makefile targets"
-            
+
             if ! make fmt >/dev/null 2>&1; then
                 add_summary "error" "Go formatting failed (make fmt)"
             else
                 add_summary "success" "Go code formatted"
             fi
-            
+
             if ! make lint 2>&1; then
                 add_summary "error" "Go linting failed (make lint)"
             else
@@ -261,10 +261,10 @@ lint_go() {
         else
             # Fallback to direct commands
             log_info "Using direct Go tools"
-            
+
             # Format check
             local unformatted_files=$(gofmt -l . 2>/dev/null | grep -v vendor/ || true)
-            
+
             if [[ -n "$unformatted_files" ]]; then
                 if ! gofmt -w . >/dev/null 2>&1; then
                     add_summary "error" "Go formatting failed"
@@ -273,7 +273,7 @@ lint_go() {
             else
                 add_summary "success" "Go formatting correct"
             fi
-            
+
             # Linting
             if command_exists golangci-lint; then
                 if ! golangci-lint run --timeout=2m 2>&1; then
@@ -294,10 +294,10 @@ lint_go() {
     else
         # No Makefile, use direct commands
         log_info "Using direct Go tools"
-        
+
         # Format check
         local unformatted_files=$(gofmt -l . 2>/dev/null | grep -v vendor/ || true)
-        
+
         if [[ -n "$unformatted_files" ]]; then
             if ! gofmt -w . >/dev/null 2>&1; then
                 add_summary "error" "Go formatting failed"
@@ -306,7 +306,7 @@ lint_go() {
         else
             add_summary "success" "Go formatting correct"
         fi
-        
+
         # Linting
         if command_exists golangci-lint; then
             if ! golangci-lint run --timeout=2m 2>&1; then
@@ -337,9 +337,9 @@ lint_python() {
         log_debug "Python linting disabled"
         return 0
     fi
-    
+
     log_info "Running Python linters..."
-    
+
     # Black formatting
     if command_exists black; then
         if black . --check --quiet 2>/dev/null; then
@@ -349,7 +349,7 @@ lint_python() {
             add_summary "error" "Python files need formatting"
         fi
     fi
-    
+
     # Linting
     if command_exists ruff; then
         if ! ruff check --fix . 2>&1; then
@@ -364,7 +364,7 @@ lint_python() {
             add_summary "error" "Flake8 found issues"
         fi
     fi
-    
+
     return 0
 }
 
@@ -373,9 +373,9 @@ lint_javascript() {
         log_debug "JavaScript linting disabled"
         return 0
     fi
-    
+
     log_info "Running JavaScript/TypeScript linters..."
-    
+
     # Check for ESLint
     if [[ -f "package.json" ]] && grep -q "eslint" package.json 2>/dev/null; then
         if command_exists npm; then
@@ -386,7 +386,7 @@ lint_javascript() {
             fi
         fi
     fi
-    
+
     # Prettier
     if [[ -f ".prettierrc" ]] || [[ -f "prettier.config.js" ]] || [[ -f ".prettierrc.json" ]]; then
         if command_exists prettier; then
@@ -405,7 +405,7 @@ lint_javascript() {
             fi
         fi
     fi
-    
+
     return 0
 }
 
@@ -414,9 +414,9 @@ lint_rust() {
         log_debug "Rust linting disabled"
         return 0
     fi
-    
+
     log_info "Running Rust linters..."
-    
+
     if command_exists cargo; then
         if cargo fmt -- --check 2>/dev/null; then
             add_summary "success" "Rust formatting correct"
@@ -424,7 +424,7 @@ lint_rust() {
             cargo fmt 2>/dev/null
             add_summary "error" "Rust files need formatting"
         fi
-        
+
         if cargo clippy --quiet -- -D warnings 2>&1; then
             add_summary "success" "Clippy check passed"
         else
@@ -433,7 +433,7 @@ lint_rust() {
     else
         log_info "Cargo not found, skipping Rust checks"
     fi
-    
+
     return 0
 }
 
@@ -442,17 +442,17 @@ lint_nix() {
         log_debug "Nix linting disabled"
         return 0
     fi
-    
+
     log_info "Running Nix linters..."
-    
+
     # Find all .nix files
     local nix_files=$(find . -name "*.nix" -type f | grep -v -E "(result/|/nix/store/)" | head -20)
-    
+
     if [[ -z "$nix_files" ]]; then
         log_debug "No Nix files found"
         return 0
     fi
-    
+
     # Check formatting with nixpkgs-fmt or alejandra
     if command_exists nixpkgs-fmt; then
         if echo "$nix_files" | xargs nixpkgs-fmt --check 2>/dev/null; then
@@ -469,7 +469,7 @@ lint_nix() {
             add_summary "error" "Nix files need formatting"
         fi
     fi
-    
+
     # Static analysis with statix
     if command_exists statix; then
         if statix check 2>&1; then
@@ -478,7 +478,7 @@ lint_nix() {
             add_summary "error" "Statix found issues"
         fi
     fi
-    
+
     return 0
 }
 
@@ -526,7 +526,7 @@ main() {
     if [[ "$PROJECT_TYPE" == mixed:* ]]; then
         local types="${PROJECT_TYPE#mixed:}"
         IFS=',' read -ra TYPE_ARRAY <<< "$types"
-        
+
         for type in "${TYPE_ARRAY[@]}"; do
             case "$type" in
                 "go") lint_go ;;
@@ -535,7 +535,7 @@ main() {
                 "rust") lint_rust ;;
                 "nix") lint_nix ;;
             esac
-            
+
             # Fail fast if configured
             if [[ "$CLAUDE_HOOKS_FAIL_FAST" == "true" && $CLAUDE_HOOKS_ERROR_COUNT -gt 0 ]]; then
                 break
@@ -549,18 +549,18 @@ main() {
             "javascript") lint_javascript ;;
             "rust") lint_rust ;;
             "nix") lint_nix ;;
-            "unknown") 
+            "unknown")
                 log_info "No recognized project type, skipping checks"
                 ;;
         esac
     fi
-    
+
     # Show timing if enabled
     time_end "$START_TIME"
-    
+
     # Print summary
     print_summary
-    
+
     # Return exit code - any issues mean failure
     if [[ $CLAUDE_HOOKS_ERROR_COUNT -gt 0 ]]; then
         return 2

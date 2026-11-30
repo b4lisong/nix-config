@@ -9,7 +9,7 @@ description: TDD-first development workflow - the primary way to build features 
 
 Complete TDD-first development workflow with AI assistance. This command embodies the template's core philosophy: test-driven development is not optional, it's the foundation of quality software.
 
-**Usage:** 
+**Usage:**
 - `/dev <feature_description>` - Full TDD workflow for new features (RECOMMENDED)
 - `/dev` - Smart continuation based on current context
 - `/dev plan <feature>` - Explicit planning phase with TDD approach
@@ -17,7 +17,7 @@ Complete TDD-first development workflow with AI assistance. This command embodie
 - `/dev implement` - Implementation phase (only after tests exist)
 - `/dev refactor` - Refactoring phase with test safety net
 
-**Examples:** 
+**Examples:**
 - `/dev user authentication with JWT tokens` - Full TDD cycle from scratch
 - `/dev` - Smart: "I see failing tests, let's implement to make them pass"
 - `/dev test run` - Execute current test suite with analysis
@@ -29,7 +29,7 @@ Complete TDD-first development workflow with AI assistance. This command embodie
 **EVERY development task starts with tests.** This command is designed to make TDD the natural, default path. The AI will:
 
 1. **Always default to test-first thinking**
-2. **Guide you through proper TDD phases** 
+2. **Guide you through proper TDD phases**
 3. **Explain WHY tests come first**
 4. **Use tests to drive design decisions**
 5. **Build your systematic thinking skills**
@@ -78,7 +78,7 @@ AI: "Tests are green! Now let's refactor for better design. The tests protect us
 
 **What happens in REFACTOR phase:**
 1. **Identify Improvements**: Code smells, architecture issues
-2. **Refactor with Confidence**: Tests ensure behavior preservation  
+2. **Refactor with Confidence**: Tests ensure behavior preservation
 3. **Extract Patterns**: Move toward better design
 4. **Continuous Validation**: Tests run after each change
 
@@ -93,7 +93,7 @@ AI: "Tests are green! Now let's refactor for better design. The tests protect us
 AI: "I don't see any tests for this feature. Let's start with TDD - writing failing tests that define the behavior we want."
 ```
 
-### **Tests Failing** → GREEN Phase  
+### **Tests Failing** → GREEN Phase
 ```
 AI: "I see 3 failing tests in user_service.test.ts. Let's implement just enough code to make them pass."
 ```
@@ -125,10 +125,10 @@ AI: "What feature shall we build? I'll start by writing tests that define how it
 You: /dev payment processing with Stripe
 AI: "Starting with TDD for payment processing. Let me write tests that define:
      - Successful payment flow
-     - Invalid card handling  
+     - Invalid card handling
      - Network failure scenarios
      - Webhook processing
-     
+
      These tests will guide our implementation..."
 ```
 
@@ -137,7 +137,7 @@ AI: "Starting with TDD for payment processing. Let me write tests that define:
 
 **AI Decision Matrix:**
 - **Detects failing tests** → "Let's implement to make tests pass (GREEN phase)"
-- **Detects passing tests** → "Perfect time to refactor with test safety (REFACTOR phase)"  
+- **Detects passing tests** → "Perfect time to refactor with test safety (REFACTOR phase)"
 - **Detects no tests** → "Let's write tests first to define the behavior (RED phase)"
 - **Detects incomplete feature** → "I see partial work, let's write tests for the missing pieces"
 
@@ -152,7 +152,7 @@ AI: "I see you have failing tests in auth.test.ts. We're in the GREEN phase - le
 **Planning always includes:**
 - Test strategy and test cases to write
 - TDD phase breakdown (RED → GREEN → REFACTOR)
-- Interface design driven by test requirements  
+- Interface design driven by test requirements
 - Risk identification through test scenario analysis
 
 ```
@@ -161,20 +161,20 @@ AI: "Creating TDD plan for real-time chat:
 
      RED Phase - Tests to Write:
      - WebSocket connection tests
-     - Message delivery tests  
+     - Message delivery tests
      - User presence tests
      - Error handling tests
-     
+
      GREEN Phase - Implementation:
      - Minimal WebSocket server
      - Basic message routing
      - Simple user tracking
-     
+
      REFACTOR Phase - Improvements:
      - Performance optimization
      - Error recovery
      - Code organization
-     
+
      This ensures we build exactly what the tests specify..."
 ```
 
@@ -183,7 +183,7 @@ AI: "Creating TDD plan for real-time chat:
 
 **Subcommands:**
 - `/dev test run [scope]` - Execute tests with detailed TDD cycle analysis
-- `/dev test coverage [scope]` - Coverage analysis with TDD gap identification  
+- `/dev test coverage [scope]` - Coverage analysis with TDD gap identification
 - `/dev test review` - Test quality assessment and TDD pattern review
 - `/dev test add <scenario>` - Add specific test cases (RED phase)
 - `/dev test debug` - Debug failing tests (GREEN phase support)
@@ -197,15 +197,15 @@ AI: "Creating TDD plan for real-time chat:
 ```
 You: /dev test coverage auth
 AI: "Coverage analysis for auth module:
-     
+
      Lines covered: 87% (good)
      Branches covered: 73% (needs improvement)
-     
+
      Missing test scenarios (RED phase opportunities):
      - Password reset with expired token
      - Concurrent login attempts
      - JWT refresh edge cases
-     
+
      Shall we write tests for these scenarios first?"
 ```
 
@@ -220,15 +220,15 @@ AI: "Coverage analysis for auth module:
 
 ```
 You: /dev implement user profile updates
-AI: "I see failing tests in profile.test.ts defining the update behavior. 
+AI: "I see failing tests in profile.test.ts defining the update behavior.
      Let me implement just enough code to make these tests pass:
-     
+
      Tests specify:
      - Validation of required fields
-     - Sanitization of input data  
+     - Sanitization of input data
      - Database update with optimistic locking
      - Return updated profile data
-     
+
      Implementing minimal solution..."
 ```
 
@@ -242,18 +242,18 @@ AI: "I see failing tests in profile.test.ts defining the update behavior.
 **AI Behavior:**
 - **Requires passing tests** before any refactoring
 - Identifies improvement opportunities through code analysis
-- Runs tests after each refactoring step  
+- Runs tests after each refactoring step
 - Explains how tests enable fearless refactoring
 
 ```
 You: /dev refactor payment service
 AI: "All payment tests are green - perfect for refactoring!
-     
+
      Improvement opportunities:
      - Extract payment provider interface
      - Simplify error handling logic
      - Remove code duplication
-     
+
      I'll make these changes incrementally, running tests after each step to ensure we don't break anything..."
 ```
 
@@ -271,7 +271,7 @@ AI: "All payment tests are green - perfect for refactoring!
 
 ### **Test Design Patterns:**
 - **Arrange-Act-Assert**: Clear test structure
-- **Table-Driven Tests**: Multiple scenarios efficiently  
+- **Table-Driven Tests**: Multiple scenarios efficiently
 - **Test Doubles**: Mock external dependencies properly
 - **Property-Based Testing**: Generate edge cases automatically
 
@@ -284,7 +284,7 @@ AI: "All payment tests are green - perfect for refactoring!
 ### **Senior-Level TDD Skills Built:**
 - **Requirements Clarity**: Tests force precise thinking
 - **Interface Design**: Tests define the API you want
-- **Regression Protection**: Changes can't break existing behavior  
+- **Regression Protection**: Changes can't break existing behavior
 - **Living Documentation**: Tests serve as executable specifications
 
 ## Common Anti-Patterns Prevented
@@ -292,7 +292,7 @@ AI: "All payment tests are green - perfect for refactoring!
 **The AI actively prevents these TDD violations:**
 
 - **Implementation before tests** → "Let's write tests first to define the behavior"
-- **Vague test descriptions** → "This test isn't clear enough. Let me rewrite it with specific assertions"  
+- **Vague test descriptions** → "This test isn't clear enough. Let me rewrite it with specific assertions"
 - **Testing implementation details** → "This test is too coupled to implementation. Let's test behavior instead"
 - **Skipping RED phase** → "All tests are passing. Let's write a failing test for the new behavior first"
 - **Over-engineering in GREEN** → "Tests don't require this complexity. Let's keep it simple"
@@ -317,7 +317,7 @@ AI: "All payment tests are green - perfect for refactoring!
 {
   "last_command": "dev test run",
   "current_tdd_phase": "green",
-  "active_feature": "user_authentication", 
+  "active_feature": "user_authentication",
   "failing_tests": ["auth.test.ts:42", "auth.test.ts:67"],
   "last_test_run": {
     "timestamp": "2023-10-27T10:00:00Z",
@@ -331,10 +331,10 @@ AI: "All payment tests are green - perfect for refactoring!
 **AI never assumes - always states its plan and offers alternatives**
 
 ```
-AI: "I see failing tests for user authentication. My plan is to implement the JWT validation logic to make them pass (GREEN phase). 
+AI: "I see failing tests for user authentication. My plan is to implement the JWT validation logic to make them pass (GREEN phase).
 
-     [Proceed with implementation] 
-     [Write more tests first] 
+     [Proceed with implementation]
+     [Write more tests first]
      [Review test failures]
      [Different approach]"
 ```
@@ -361,7 +361,7 @@ AI: "I see failing tests for user authentication. My plan is to implement the JW
 - Tests serve as documentation for future developers
 
 **The `/dev` command is successful when:**
-- Developers naturally think "test first" 
+- Developers naturally think "test first"
 - TDD becomes the obvious way to work
 - Quality issues are caught early through tests
 - Code changes feel safe and controlled

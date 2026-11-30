@@ -58,5 +58,5 @@ Generate comprehensive handoff prompts for seamless LLM transitions and continui
 
 **TDD-First Quality Pipeline:**
 - **`/prompt` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/prompt` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/prompt` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/prompt` → `/ship`**: Create final commit with proper documentation

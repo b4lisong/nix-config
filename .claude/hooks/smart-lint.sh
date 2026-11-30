@@ -16,7 +16,7 @@ if [ -f "package.json" ]; then
         else
             echo "⚠ Tests not available or failed"
         fi
-        
+
         # Run linting if available
         if npm run lint --silent 2>/dev/null; then
             echo "✅ Linting passed"
@@ -27,7 +27,7 @@ if [ -f "package.json" ]; then
                 echo "⚠ ESLint found issues"
             fi
         fi
-        
+
         # Run formatting check if available
         if npm run format:check --silent 2>/dev/null; then
             echo "✅ Formatting check passed"
@@ -54,12 +54,12 @@ elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "setup.py" ]; 
         if command -v pytest >/dev/null 2>&1; then
             pytest --quiet 2>/dev/null && echo "✅ Tests passed"
         fi
-        
+
         # Run linting if available
         if command -v flake8 >/dev/null 2>&1; then
             flake8 . 2>/dev/null && echo "✅ Flake8 passed"
         fi
-        
+
         if command -v black >/dev/null 2>&1; then
             black --check . 2>/dev/null && echo "✅ Black formatting check passed"
         fi

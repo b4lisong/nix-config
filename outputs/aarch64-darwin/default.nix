@@ -2,8 +2,7 @@
   lib,
   inputs,
   ...
-}@args:
-let
+} @ args: let
   inherit (inputs) haumea;
 
   # Auto-discover all host files in src/
@@ -18,17 +17,18 @@ let
   # Merge all discovered hosts into a single attrset
   outputs = {
     darwinConfigurations = lib.attrsets.mergeAttrsList (
-      map (it: it.darwinConfigurations or { }) dataWithoutPaths
+      map (it: it.darwinConfigurations or {}) dataWithoutPaths
     );
-    packages = lib.attrsets.mergeAttrsList (map (it: it.packages or { }) dataWithoutPaths);
+    packages = lib.attrsets.mergeAttrsList (map (it: it.packages or {}) dataWithoutPaths);
   };
 in
-outputs // {
-  inherit data; # for debugging - allows inspecting what haumea loaded
+  outputs
+  // {
+    inherit data; # for debugging - allows inspecting what haumea loaded
 
-  # Add eval tests support (optional, can be added later)
-  evalTests = haumea.lib.loadEvalTests {
-    src = ./tests;
-    inputs = args // { inherit outputs; };
-  };
-}
+    # Add eval tests support (optional, can be added later)
+    evalTests = haumea.lib.loadEvalTests {
+      src = ./tests;
+      inputs = args // {inherit outputs;};
+    };
+  }

@@ -62,7 +62,7 @@ Complete workflow to update roadmap, validate quality, and commit changes.
 feat: implement user authentication system
 
 - Add JWT token-based authentication
-- Implement login/logout endpoints  
+- Implement login/logout endpoints
 - Add middleware for route protection
 - Include comprehensive test coverage
 ```
@@ -94,7 +94,7 @@ The `/ship` command ensures that every change is properly documented, validated,
 
 **TDD-First Quality Pipeline:**
 - **`/ship` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/ship` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/ship` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/ship` → `/ship`**: Create final commit with proper documentation
 **Quality Requirements**:
 - Follow all forbidden patterns from AGENTS.md

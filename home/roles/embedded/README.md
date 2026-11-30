@@ -9,7 +9,7 @@ The embedded role provides tools and configurations specifically designed for ha
 - **I2C Interface**: `i2c-tools` for sensor communication and device scanning
 - **GPIO Access**: User automatically added to hardware access groups
 
-### System Monitoring for Embedded Systems  
+### System Monitoring for Embedded Systems
 - **Resource Monitoring**: `iotop`, `bandwhich`, `procs` optimized for constrained environments
 - **Network Analysis**: `nmap`, `netcat-gnu`, `tcpdump` for embedded networking
 - **Hardware Analysis**: `lshw`, `dmidecode`, `lsof` for hardware debugging
@@ -24,7 +24,7 @@ The embedded role provides tools and configurations specifically designed for ha
 **Hardware Monitoring Aliases:**
 ```bash
 hw-temp        # Show temperature sensors across any Linux system
-hw-freq        # Display CPU frequency information  
+hw-freq        # Display CPU frequency information
 hw-info        # Complete hardware summary (CPU, memory, storage)
 ```
 

@@ -146,7 +146,7 @@ The `/refactor` command transforms reactive maintenance into proactive code impr
 
 **TDD-First Quality Pipeline:**
 - **`/refactor` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/refactor` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/refactor` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/refactor` → `/ship`**: Create final commit with proper documentation
 **Quality Requirements**:
 - Follow all forbidden patterns from AGENTS.md

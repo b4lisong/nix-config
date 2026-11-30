@@ -33,7 +33,7 @@ Comprehensive help and guidance for the Claude Code Template command system and 
 - **Usage**: `/debug "login fails randomly"`, `/debug`
 
 **`/refactor <focus>`** - Code improvement with safety nets
-- **Purpose**: 4-phase systematic refactoring workflow  
+- **Purpose**: 4-phase systematic refactoring workflow
 - **Phases**: SAFETY NET → ANALYZE → TRANSFORM → VALIDATE
 - **Usage**: `/refactor "simplify auth logic"`, `/refactor`
 
@@ -144,5 +144,5 @@ Comprehensive help and guidance for the Claude Code Template command system and 
 
 **TDD-First Quality Pipeline:**
 - **`/help` → `/check`**: Comprehensive quality validation (tests + linting + formatting)
-- **`/help` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging  
+- **`/help` → `/debug`**: When tests fail unexpectedly, switch to systematic debugging
 - **`/help` → `/ship`**: Create final commit with proper documentation

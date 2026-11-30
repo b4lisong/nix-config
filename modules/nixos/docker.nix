@@ -29,14 +29,14 @@ support, with all settings using lib.mkDefault for easy customization.
   virtualisation.docker = {
     # Enable Docker daemon
     enable = lib.mkDefault false; # Must be explicitly enabled by hosts
-    
+
     # Enable rootless Docker for improved security
     # Rootless mode runs Docker daemon as unprivileged user
     rootless = {
       enable = lib.mkDefault true;
       setSocketVariable = lib.mkDefault true;
     };
-    
+
     # Docker daemon configuration
     daemon.settings = {
       # Logging configuration
@@ -46,18 +46,18 @@ support, with all settings using lib.mkDefault for easy customization.
       # Storage driver (let Docker auto-detect best option)
       # Common options: overlay2 (most systems), devicemapper (older systems)
       storage-driver = lib.mkDefault null; # Auto-detect
-      
+
       # Network configuration
       bridge = lib.mkDefault "docker0";
       iptables = lib.mkDefault true;
-      
+
       # DNS configuration for containers
       # Use real DNS servers instead of systemd-resolved stub resolver
       dns = lib.mkDefault ["1.1.1.1" "8.8.8.8"];
-      
+
       # Security configuration
       no-new-privileges = lib.mkDefault true;
-      
+
       # Resource management defaults
       default-ulimits = lib.mkDefault {
         nofile = {
@@ -67,10 +67,10 @@ support, with all settings using lib.mkDefault for easy customization.
         };
       };
     };
-    
+
     # Enable Docker at boot
     enableOnBoot = lib.mkDefault true;
-    
+
     # Automatic container cleanup
     autoPrune = {
       enable = lib.mkDefault true;
@@ -84,7 +84,7 @@ support, with all settings using lib.mkDefault for easy customization.
 
   # User configuration for Docker access
   users.groups.docker = lib.mkIf config.virtualisation.docker.enable {};
-  
+
   # System packages for Docker management
   environment.systemPackages = lib.mkIf config.virtualisation.docker.enable (with pkgs; [
     # Docker CLI tools are typically provided by the docker role
@@ -96,7 +96,7 @@ support, with all settings using lib.mkDefault for easy customization.
   networking.firewall = lib.mkIf config.virtualisation.docker.enable {
     # Allow Docker daemon to manage iptables
     # Docker needs to create rules for container networking
-    trustedInterfaces = lib.mkDefault [ "docker0" ];
+    trustedInterfaces = lib.mkDefault ["docker0"];
   };
 
   # Systemd service optimizations
@@ -113,10 +113,10 @@ support, with all settings using lib.mkDefault for easy customization.
 
   # Kernel modules required for Docker
   boot.kernelModules = lib.mkIf config.virtualisation.docker.enable [
-    "bridge"     # Bridge networking
-    "veth"       # Virtual ethernet
-    "xt_nat"     # NAT support
-    "ip_tables"  # iptables support
+    "bridge" # Bridge networking
+    "veth" # Virtual ethernet
+    "xt_nat" # NAT support
+    "ip_tables" # iptables support
     "iptable_nat"
     "iptable_filter"
   ];
@@ -127,7 +127,7 @@ support, with all settings using lib.mkDefault for easy customization.
     "net.bridge.bridge-nf-call-iptables" = lib.mkDefault 1;
     "net.bridge.bridge-nf-call-ip6tables" = lib.mkDefault 1;
     "net.ipv4.ip_forward" = lib.mkDefault 1;
-    
+
     # Virtual memory settings for containers
     # Note: NixOS provides its own vm.max_map_count default (1048576), which is sufficient
   };

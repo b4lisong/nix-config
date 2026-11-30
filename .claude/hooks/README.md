@@ -13,7 +13,7 @@ The `.claude/hooks/` directory contains quality enforcement automation that main
 
 **Supported Languages & Tools**:
 - **JavaScript/TypeScript**: ESLint, Prettier, npm test
-- **Python**: flake8, black, pytest  
+- **Python**: flake8, black, pytest
 - **Rust**: cargo check, clippy, rustfmt, cargo test
 - **Go**: go vet, go test, gofmt
 - **Swift**: SwiftLint, SwiftFormat (when available)
@@ -32,7 +32,7 @@ The setup script automatically installs:
 
 #### **`commit-msg`** - Professional Commit Standards
 - ❌ **Blocks Claude attribution** in commit messages
-- ❌ **Prevents emojis** in commit messages  
+- ❌ **Prevents emojis** in commit messages
 - ✅ **Enforces professional standards** automatically
 
 **Forbidden Patterns**:

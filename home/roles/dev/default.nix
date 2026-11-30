@@ -40,12 +40,12 @@ Package Selection Strategy:
   home.packages = with pkgs; [
     ## Stable packages - reliable, well-tested versions
     # neovim now provided by astronvim.nix module above
-    
+
     # General development tools (used by various applications including AstroNvim)
     ripgrep # Fast grep alternative - used by telescope and other tools
-    fd # Fast find alternative - used by telescope and other tools  
+    fd # Fast find alternative - used by telescope and other tools
     tree-sitter # Parser generator tool - used by various editors
-    
+
     uv # Extremely fast Python package installer and resolver
     gh # GitHub CLI tool
     frogmouth # TUI Markdown viewer

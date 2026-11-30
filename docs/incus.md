@@ -271,4 +271,3 @@ Options for persistent data:
 - Web interface response time < 2 seconds
 - Host system remains responsive during VM operation
 - NAS services unaffected by VM operation
-
