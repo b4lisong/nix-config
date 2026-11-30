@@ -97,6 +97,8 @@ home.packages = lib.mkForce [pkgs.nodejs pkgs.gh];
 
 ## Testing and Validation
 
+**Format edited Nix files before staging.** Run `alejandra` on the `.nix` files you changed so the pre-commit hook sees the formatted versions.
+
 **Flakes only see files tracked by Git.** Run `git add` on new files before any `nix` or rebuild command, or they will be invisible to evaluation. Staging is enough; a commit is not required.
 
 **`nix flake check` must pass before every commit that touches `.nix` files or `flake.lock`, and warnings are blocking.** Commits that change only docs or other non-Nix files do not need it. Treat every warning as an error and fix it before committing: renamed options, deprecated APIs, and defaults slated for removal should be migrated immediately. The one standing exception is the `x86_64-darwin` end-of-life warning documented in [docs/x86_64-darwin-eol.md](docs/x86_64-darwin-eol.md).
