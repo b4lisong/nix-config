@@ -41,39 +41,47 @@ customized through options and overrides as needed.
 
     # Use mainline kernel for better hardware support (audio, Bluetooth)
     kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
-    
+
+    # The SD-image profile enables local ZFS support by default.
+    # These hosts boot from ext4, and the mainline kernel can outpace ZFS support.
+    supportedFilesystems.zfs = false;
+
     # Raspberry Pi hardware support - kernel modules
     initrd.availableKernelModules = [
-      "xhci_pci" 
-      "usbhid" 
+      "xhci_pci"
+      "usbhid"
       "usb_storage"
     ];
-    
+
     # Enable I2C and SPI for hardware projects (via kernel modules)
-    kernelModules = ["i2c-dev" "spi-dev"] ++ lib.optionals config.virtualisation.docker.enable [
-      "cgroup_enable=memory"  # Required for memory limiting on Pi
-      "cgroup_memory=1"       # Enable memory cgroup
-    ];
+    kernelModules =
+      ["i2c-dev" "spi-dev"]
+      ++ lib.optionals config.virtualisation.docker.enable [
+        "cgroup_enable=memory" # Required for memory limiting on Pi
+        "cgroup_memory=1" # Enable memory cgroup
+      ];
 
     # Performance optimizations for SD card longevity
-    kernel.sysctl = {
-      # Reduce swappiness for SD card longevity
-      "vm.swappiness" = lib.mkDefault 1;
-      # Optimize for flash storage
-      "vm.dirty_ratio" = lib.mkDefault 5;
-      "vm.dirty_background_ratio" = lib.mkDefault 2;
-    } // lib.optionalAttrs config.virtualisation.docker.enable {
-      # Additional Docker optimizations for Pi memory constraints
-      "vm.dirty_bytes" = lib.mkDefault 33554432;      # 32MB
-      "vm.dirty_background_bytes" = lib.mkDefault 16777216;  # 16MB
-      
-      # Network buffer optimizations for Pi
-      "net.core.rmem_max" = lib.mkDefault 134217728;   # 128MB
-      "net.core.wmem_max" = lib.mkDefault 134217728;   # 128MB
-      
-      # Container networking optimizations
-      "net.netfilter.nf_conntrack_max" = lib.mkDefault 65536;
-    };
+    kernel.sysctl =
+      {
+        # Reduce swappiness for SD card longevity
+        "vm.swappiness" = lib.mkDefault 1;
+        # Optimize for flash storage
+        "vm.dirty_ratio" = lib.mkDefault 5;
+        "vm.dirty_background_ratio" = lib.mkDefault 2;
+      }
+      // lib.optionalAttrs config.virtualisation.docker.enable {
+        # Additional Docker optimizations for Pi memory constraints
+        "vm.dirty_bytes" = lib.mkDefault 33554432; # 32MB
+        "vm.dirty_background_bytes" = lib.mkDefault 16777216; # 16MB
+
+        # Network buffer optimizations for Pi
+        "net.core.rmem_max" = lib.mkDefault 134217728; # 128MB
+        "net.core.wmem_max" = lib.mkDefault 134217728; # 128MB
+
+        # Container networking optimizations
+        "net.netfilter.nf_conntrack_max" = lib.mkDefault 65536;
+      };
   };
 
   # Hardware configuration for Raspberry Pi
@@ -82,7 +90,7 @@ customized through options and overrides as needed.
     graphics = {
       enable = lib.mkDefault true;
     };
-    
+
     # Enable common hardware support
     enableRedistributableFirmware = lib.mkDefault true;
   };
@@ -120,24 +128,24 @@ customized through options and overrides as needed.
   # Host configurations should add users to these groups as needed
   users.groups = {
     gpio = {}; # GPIO access for Pi-specific projects
-    i2c = {};  # I2C access for sensors
-    spi = {};  # SPI access for peripherals
+    i2c = {}; # I2C access for sensors
+    spi = {}; # SPI access for peripherals
   };
 
   # System packages essential for Pi operation
   environment.systemPackages = with pkgs; [
     # Pi-specific tools
-    libraspberrypi      # Raspberry Pi userland tools
-    raspberrypi-eeprom  # EEPROM updates
-    
+    libraspberrypi # Raspberry Pi userland tools
+    raspberrypi-eeprom # EEPROM updates
+
     # Hardware monitoring essentials
     lm_sensors
-    
+
     # Network tools for headless operation
     wget
     curl
     dig
-    
+
     # Essential system tools
     htop
     vim
@@ -161,10 +169,10 @@ customized through options and overrides as needed.
       SystemMaxUse=100M
       RuntimeMaxUse=50M
     '';
-    
+
     # Network time synchronization
     timesyncd.enable = lib.mkDefault true;
-    
+
     # Firmware updates for supported hardware
     fwupd.enable = lib.mkDefault true;
   };
@@ -208,27 +216,27 @@ customized through options and overrides as needed.
       storage-opts = lib.mkDefault [
         "overlay2.override_kernel_check=true"
       ];
-      
+
       # ARM memory optimizations
       default-shm-size = lib.mkDefault "64m";
-      
+
       # Pi-specific resource limits
       default-ulimits = lib.mkForce {
         nofile = {
           name = "nofile";
-          hard = 32768;  # Lower than generic x86_64 default
+          hard = 32768; # Lower than generic x86_64 default
           soft = 32768;
         };
         nproc = {
           name = "nproc";
-          hard = 4096;   # Appropriate for Pi CPU cores
+          hard = 4096; # Appropriate for Pi CPU cores
           soft = 4096;
         };
       };
 
       # Network optimizations for Pi networking
       mtu = lib.mkDefault 1500;
-      
+
       # ARM-specific cgroup driver
       exec-opts = lib.mkDefault ["native.cgroupdriver=systemd"];
     };
@@ -236,9 +244,9 @@ customized through options and overrides as needed.
     # More aggressive cleanup for storage-constrained Pi
     autoPrune = {
       flags = lib.mkForce [
-        "--filter=until=72h"      # More aggressive: 3 days instead of 1 week
+        "--filter=until=72h" # More aggressive: 3 days instead of 1 week
         "--filter=label!=keep"
-        "--all"                   # Also prune unused images
+        "--all" # Also prune unused images
       ];
     };
   };
@@ -246,24 +254,21 @@ customized through options and overrides as needed.
   # Additional Docker user groups for Pi-specific access
   users.groups.docker = lib.mkIf config.virtualisation.docker.enable {};
 
-
-
   # Pi-specific systemd service optimizations for Docker
   systemd.services.docker = lib.mkIf config.virtualisation.docker.enable {
     serviceConfig = {
       # More conservative memory limits for Pi
       MemoryMax = lib.mkForce "512M";
-      
+
       # Pi-specific CPU limits
-      CPUQuota = lib.mkDefault "200%";  # Allow using 2 cores max on Pi
-      
+      CPUQuota = lib.mkDefault "200%"; # Allow using 2 cores max on Pi
+
       # Longer restart delays for slower Pi storage
       RestartSec = lib.mkForce "30s";
-      
+
       # IO optimizations for SD card
-      IOSchedulingClass = lib.mkDefault 2;  # Best effort
+      IOSchedulingClass = lib.mkDefault 2; # Best effort
       IOSchedulingPriority = lib.mkDefault 4;
     };
   };
-
 }

@@ -64,6 +64,19 @@ in {
   # Packages
   packages = forAllSystems (system: allSystems.${system}.packages or {});
 
+  checks.aarch64-linux = let
+    pkgs = nixpkgs.legacyPackages.aarch64-linux;
+  in
+    lib.mapAttrs (name: host: let
+      inherit (host.config.system.build) sdImage toplevel;
+    in
+      # Force both derivation paths during flake check without building the images.
+      builtins.deepSeq [toplevel.drvPath sdImage.drvPath] (
+        pkgs.runCommand "${name}-derivation-check" {} "touch $out"
+      )) {
+      inherit (nixosSystems.aarch64-linux.nixosConfigurations) rpi4b rpiz2w;
+    };
+
   # Development Shells
   devShells = forAllSystems (system: let
     pkgs = nixpkgs.legacyPackages.${system};
