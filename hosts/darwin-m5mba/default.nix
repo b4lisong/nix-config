@@ -49,9 +49,6 @@ which also sets nixpkgs.hostPlatform. Settings here extend those modules.
       # Password management
       "1password"
 
-      # Networking
-      "tailscale-app"
-
       # Utilities
       "caffeine" # Keep the Mac awake
       "balenaetcher" # Write OS images to USB/SD
@@ -68,6 +65,7 @@ which also sets nixpkgs.hostPlatform. Settings here extend those modules.
     # Requires signing into the App Store before the first activation.
     masApps = {
       "1Password for Safari" = 1569813296;
+      "Tailscale" = 1475387142;
     };
   };
 
