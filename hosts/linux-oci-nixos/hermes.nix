@@ -16,9 +16,16 @@
   lib,
   hermes-agent,
   myvars,
+  pkgs,
   ...
 }: let
   username = myvars.user.username;
+
+  # Upstream's Nix build defaults to 0.0.0 even for a tagged source.
+  lock = builtins.fromJSON (builtins.readFile ../../flake.lock);
+  hermesPin = lock.nodes.${lock.nodes.${lock.root}.inputs.hermes-agent};
+  releaseVersion = builtins.match "v([0-9]+\\.[0-9]+\\.[0-9]+)" (hermesPin.original.ref or "");
+  upstreamPackage = hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
   # The module hardens its units for an agent that should not escalate. This
   # one is meant to administer the host, so three settings are relaxed on both
@@ -47,6 +54,12 @@ in {
   services.hermes-agent = {
     enable = true;
     gateway.enable = true;
+
+    # Only stamp the release version when the source matches the lock.
+    package =
+      if releaseVersion != null && (hermes-agent.rev or null) == hermesPin.locked.rev
+      then upstreamPackage.override {version = builtins.head releaseVersion;}
+      else upstreamPackage;
 
     backend = {
       mode = "dashboard";
