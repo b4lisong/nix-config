@@ -81,12 +81,12 @@ update:
 
 # Format nix files
 fmt:
-    alejandra .
+    alejandra --exclude ./archive .
 
 # Check nix files for issues
 lint:
-    statix check .
-    deadnix --fail .
+    statix check --ignore 'archive/**' .
+    deadnix --fail . --exclude archive
 
 # Format disks with disko
 format DISKS_FILE:

@@ -25,7 +25,6 @@ The configuration supports both stable and bleeding-edge packages through dual n
 ```
 outputs/      – architecture-based host auto-discovery
 ├── aarch64-darwin/src/    – Apple Silicon macOS hosts
-├── x86_64-darwin/src/     – Intel macOS hosts
 ├── aarch64-linux/src/     – ARM64 Linux hosts
 └── x86_64-linux/src/      – x86_64 Linux hosts
 modules/      – system level modules shared between hosts
@@ -35,6 +34,7 @@ hosts/        – per-host system and user configuration
 └── linux-*/              – Linux host configurations
 variables/    – shared variables like username, git settings, host info
 lib/          – helper library functions and system builders
+archive/      – retired host configurations
 ```
 
 ### Modules
@@ -68,7 +68,6 @@ Hosts are automatically discovered from `outputs/{architecture}/src/*.nix` files
 Hosts include:
 
 **macOS (Darwin):**
-* `darwin-a2251` (x86_64-darwin) – Personal MacBook Pro (Intel) - actively used
 * `darwin-m5mba` (aarch64-darwin) – Personal MacBook Air 15" (M5), replacing a2251
 * `darwin-sksm3` (aarch64-darwin) – Work MacBook (Apple Silicon) - actively used
 
@@ -77,7 +76,8 @@ Hosts include:
 * `linux-x1c4g` (x86_64-linux) – ThinkPad X1 Carbon 4th Gen development machine
 * `linux-nixvm` (aarch64-linux) – NixOS VM for testing and development
 
-See [hosts/README.md](hosts/README.md) for detailed instructions on adding new hosts.
+See the [host management guide](hosts/README.md) for adding and retiring hosts.
+The [archive](archive/README.md) contains the retired Intel MacBook Pro configuration.
 
 ## Variables
 
@@ -102,7 +102,7 @@ just show-platform    # Show detected platform and hostname
 
 **macOS (Darwin):**
 ```bash
-sudo darwin-rebuild switch --flake .#a2251
+sudo darwin-rebuild switch --flake .#m5mba
 sudo darwin-rebuild switch --flake .#sksm3
 ```
 
@@ -144,9 +144,8 @@ nix develop
 Format, lint, and check code:
 
 ```bash
-alejandra .          # Format Nix code
-statix check .       # Lint Nix code
-deadnix --fail .     # Fail on unused code
+just fmt             # Format active Nix files
+just lint            # Run Statix and Deadnix on active Nix files
 nix flake check      # Validate flake
 ```
 
@@ -159,6 +158,5 @@ nix flake update     # Update all inputs
 To set up a new machine, run `scripts/bootstrap.sh <host>`; see
 [docs/notes.md](docs/notes.md) for details.
 
-Nixpkgs 26.05 is the last release supporting `x86_64-darwin`, which
-`darwin-a2251` runs. See [docs/x86_64-darwin-eol.md](docs/x86_64-darwin-eol.md) for the
-deadline and the input split required before the other hosts can move to 26.11.
+See [Intel Mac end of life](docs/x86_64-darwin-eol.md) for the context behind
+retiring `darwin-a2251`.

@@ -1,9 +1,9 @@
-# Planning for the x86_64-darwin End of Life
+# x86_64-darwin End of Life
 
-`darwin-a2251` is an Intel MacBook Pro (`x86_64-darwin`). Nixpkgs is dropping
-that platform, so this host cannot follow the rest of the fleet past 26.05.
-This document records the deadline, what has already been done, and what the
-eventual split requires.
+`darwin-a2251` was the repository's only Intel Mac. Its configuration and
+pre-retirement Git revision are in the [archive](../archive/README.md#a2251).
+Retirement removed `x86_64-darwin` from the active flake outputs and removed
+the workaround that sourced its unstable package set from stable nixpkgs.
 
 ## The deadline
 
@@ -30,7 +30,7 @@ The removal is an unconditional `throwIf` in `pkgs/top-level/default.nix`
 package, and there is no `allowUnsupportedSystem` escape hatch. Any
 `import nixpkgs { system = "x86_64-darwin"; }` against 26.11 aborts evaluation.
 
-## What is already in place
+## How the Intel Mac stayed on 26.05
 
 The 26.05 upgrade (commit `aeccfc6`) pinned matched release branches:
 
@@ -44,7 +44,8 @@ nix-darwin must track a release branch rather than `master`. It asserts that
 its release equals the Nixpkgs release, and `master` follows
 `nixpkgs-unstable`, so the pairing breaks as soon as unstable moves on.
 
-`outputs/default.nix` also routes the unstable package set for this host:
+Before retirement, `outputs/default.nix` also routed the unstable package set
+for this host:
 
 ```nix
 unstableFor =
@@ -56,7 +57,7 @@ This exists because `nixpkgs-unstable` is already 26.11 and already throws for
 in practice: 26.05 carried Go 1.26.6 against 1.26.3 in the last pre-drop
 unstable, and 26.05 still receives security fixes.
 
-## Why `unstableFor` is not sufficient on its own
+## Why `unstableFor` alone could not keep the host on 26.05
 
 `unstableFor` only selects the source for `pkgs-unstable`. The package set the
 system is actually built from comes from a separate path in
@@ -72,9 +73,9 @@ That is the main `nixpkgs` input, which `unstableFor` does not touch. Bumping
 `nixpkgs.url` to 26.11 for the Linux hosts would therefore break this host,
 regardless of how `pkgs-unstable` is routed.
 
-## What the split requires
+## What keeping the Intel host active would have required
 
-To let the Linux hosts advance while `darwin-a2251` stays on 26.05:
+The planned input split for keeping `darwin-a2251` on 26.05 had five parts:
 
 1. Add a nixpkgs input pinned to 26.05, for example
    `nixpkgs-darwin-intel.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin"`.
@@ -91,21 +92,8 @@ To let the Linux hosts advance while `darwin-a2251` stays on 26.05:
    including `x86_64-darwin`, which throws under a 26.11 main nixpkgs. Either
    route those to the pinned input or drop `x86_64-darwin` from the list.
 
-Scoping by system is equivalent to scoping by host here. `darwin-a2251` is the
-only `x86_64-darwin` host, and `darwin-sksm3` is `aarch64-darwin`, so a
-`system == "x86_64-darwin"` branch affects exactly one machine.
-
-## When to act
-
-Nothing breaks until `nixpkgs.url` is bumped past 26.05, and 26.05 is supported
-through December 2026. The trigger is the first time a Linux host needs
-something from 26.11.
-
-After the end of 2026 the pinned 26.05 stops receiving security fixes. At that
-point the choice is to accept a frozen, unpatched package set on this host or
-retire it from the flake. Retiring means deleting
-`outputs/x86_64-darwin/src/a2251.nix` and `hosts/darwin-a2251/`, and removing
-the `x86_64-darwin` entry from `darwinSystems` in `outputs/default.nix`.
+See the [host retirement procedure](../hosts/README.md#retiring-a-host) for
+the steps used to archive the configuration.
 
 ## Related notes
 
@@ -122,5 +110,5 @@ Evaluating anything for `x86_64-darwin` against 26.05 emits:
 evaluation warning: Nixpkgs 26.05 will be the last release to support x86_64-darwin
 ```
 
-This cannot be fixed while the host exists. It is a standing exception to the
-rule in `AGENTS.md` that warnings are treated as blocking.
+Expect this warning when evaluating the archived host from its last active
+revision.

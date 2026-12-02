@@ -14,7 +14,7 @@ flake.nix
   -> hosts/<platform>-<name>/home.nix -> home/profiles + home/roles
 ```
 
-Each host is registered by a file in `outputs/<arch>/src/`. That file sets the configuration name (the `.#<name>` flake target, e.g. `a2251`, `nas`) and lists the host's system and Home Manager modules. Host directories are prefixed by platform: `hosts/darwin-<name>/`, `hosts/linux-<name>/`.
+Each active host is registered by a file in `outputs/<arch>/src/`. That file sets the configuration name (the `.#<name>` flake target, e.g. `m5mba`, `nas`) and lists the host's system and Home Manager modules. Host directories are prefixed by platform: `hosts/darwin-<name>/`, `hosts/linux-<name>/`. See [Retiring a host](hosts/README.md#retiring-a-host) for the archive procedure.
 
 | Layer    | Location                                | Purpose                                            |
 |----------|-----------------------------------------|----------------------------------------------------|
@@ -33,8 +33,6 @@ Two package sets are available in every module via `specialArgs`:
 
 - `pkgs` - stable nixpkgs. Default choice, and required for core system tools.
 - `pkgs-unstable` - nixpkgs-unstable. Use for fast-moving development tools and when the newest version matters.
-
-On `x86_64-darwin` (host `a2251`), `pkgs-unstable` is sourced from stable nixpkgs because unstable dropped the platform. See [docs/x86_64-darwin-eol.md](docs/x86_64-darwin-eol.md).
 
 **Verify before use.** Package names and module options differ between nixpkgs and Home Manager versions, so do not rely on memory or on documentation for a different release:
 
@@ -101,7 +99,7 @@ home.packages = lib.mkForce [pkgs.nodejs pkgs.gh];
 
 **Flakes only see files tracked by Git.** Run `git add` on new files before any `nix` or rebuild command, or they will be invisible to evaluation. Staging is enough; a commit is not required.
 
-**`nix flake check` must pass before every commit that touches `.nix` files or `flake.lock`, and warnings are blocking.** Commits that change only docs or other non-Nix files do not need it. Treat every warning as an error and fix it before committing: renamed options, deprecated APIs, and defaults slated for removal should be migrated immediately. The one standing exception is the `x86_64-darwin` end-of-life warning documented in [docs/x86_64-darwin-eol.md](docs/x86_64-darwin-eol.md).
+**`nix flake check` must pass before every commit that touches `.nix` files or `flake.lock`, and warnings are blocking.** Commits that change only docs or other non-Nix files do not need it. Treat every warning as an error and fix it before committing: renamed options, deprecated APIs, and defaults slated for removal should be migrated immediately.
 
 Validate `.nix` changes against the actual system configuration, not just the flake:
 

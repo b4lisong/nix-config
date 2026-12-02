@@ -1,6 +1,6 @@
 # Host Management Guide
 
-This guide explains the composable host architecture and provides step-by-step instructions for adding new hosts to the nix-config.
+This guide explains the composable host architecture and how to add and retire hosts.
 
 ## Architecture Overview
 
@@ -22,9 +22,6 @@ outputs/                           # Auto-discovery system
 │   ├── default.nix               # Architecture controller
 │   └── src/
 │       └── sksm3.nix             # Auto-discovered hosts
-├── x86_64-darwin/                 # Intel macOS
-│   └── src/
-│       └── a2251.nix             # Auto-discovered hosts
 ├── aarch64-linux/                 # ARM64 Linux
 │   └── src/
 │       ├── rpi4b.nix             # Auto-discovered hosts
@@ -34,9 +31,7 @@ outputs/                           # Auto-discovery system
         └── x1c4g.nix             # Auto-discovered hosts
 
 hosts/                             # Host configurations
-├── darwin-a2251/                  # macOS host configs
-│   ├── default.nix               # System configuration
-│   └── home.nix                  # Home Manager configuration
+├── darwin-m5mba/                 # macOS host configs
 ├── darwin-sksm3/
 ├── linux-rpi4b/                  # Linux host configs
 │   ├── default.nix               # System configuration
@@ -54,6 +49,25 @@ hosts/                             # Host configurations
 
 Example: When you create `outputs/aarch64-darwin/src/newhost.nix`, it automatically becomes available as `darwinConfigurations.newhost` without editing `flake.nix`.
 
+## Retiring a Host
+
+1. Record the Git commit that last built or ran successfully on the host, if
+   known. Otherwise record the last active commit and the validation it passed.
+   The commit preserves the host registration, shared modules, and
+   `flake.lock` together.
+2. Move `outputs/<arch>/src/<name>.nix` and `hosts/<platform>-<name>/` under
+   `archive/`, preserving their original paths. Haumea and the bootstrap
+   script discover hosts from the live `outputs/` directory. The pre-commit
+   hooks, `just fmt`, and `just lint` skip `archive/`.
+3. Remove any explicit references in the active flake checks and CI build
+   matrices. For a deployed host, stop its automatic upgrades before retiring
+   its deploy target. If this ends support for an architecture, archive its
+   loader and remove its entry from `outputs/default.nix` along with any
+   architecture-specific workarounds.
+4. Add the host and revision to the [archive index](../archive/README.md).
+   Verify that the host is absent from the flake configuration list and run
+   `nix flake check --all-systems --no-build` to evaluate the remaining targets.
+
 ## Host Organization
 
 ### Naming Conventions
@@ -65,7 +79,6 @@ Example: When you create `outputs/aarch64-darwin/src/newhost.nix`, it automatica
 
 | System | Architecture | Directory |
 |--------|-------------|-----------|
-| Intel Mac | x86_64-darwin | `outputs/x86_64-darwin/src/` |
 | Apple Silicon Mac | aarch64-darwin | `outputs/aarch64-darwin/src/` |
 | Intel/AMD Linux | x86_64-linux | `outputs/x86_64-linux/src/` |
 | ARM64 Linux | aarch64-linux | `outputs/aarch64-linux/src/` |
@@ -178,10 +191,6 @@ nix eval --expr 'builtins.currentSystem'
      darwinConfigurations.${name} = mylib.macosSystem systemArgs;
    }
    ```
-
-##### For Intel Macs (x86_64-darwin):
-
-Follow the same steps as Apple Silicon, but create the outputs file in `outputs/x86_64-darwin/src/{hostname}.nix`.
 
 #### Adding a Linux Host (NixOS)
 
@@ -468,7 +477,6 @@ nix eval --expr 'builtins.currentSystem'
 # Linux: uname -m
 
 # Architecture mapping:
-# x86_64-darwin  → Intel Mac
 # aarch64-darwin → Apple Silicon Mac
 # x86_64-linux   → Intel/AMD Linux
 # aarch64-linux  → ARM64 Linux (Pi, etc.)

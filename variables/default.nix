@@ -40,12 +40,6 @@
 
   # Host-specific information
   hosts = {
-    a2251 = {
-      hostname = "a2251";
-      system = "x86_64-darwin";
-      description = "Personal MacBook Pro (Intel)";
-    };
-
     m5mba = {
       hostname = "m5mba";
       system = "aarch64-darwin";

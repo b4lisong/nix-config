@@ -75,10 +75,6 @@ This architecture provides:
 
   # Declare external dependencies needed by this flake
   inputs = {
-    # 26.05 is the final Nixpkgs release supporting x86_64-darwin (darwin-a2251).
-    # Binaries are built until 26.05 goes out of support at the end of 2026; 26.11
-    # drops the platform entirely, including source builds. Moving past 26.05 will
-    # require a separate pinned nixpkgs for the Intel host or retiring it.
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin"; # stable pkgs
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable"; # bleeding-edge pkgs
     # Track the matching release branch, not master: nix-darwin asserts that its

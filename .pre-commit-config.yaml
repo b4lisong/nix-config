@@ -1,3 +1,4 @@
+exclude: '^archive/'
 repos:
   - repo: local
     hooks:
