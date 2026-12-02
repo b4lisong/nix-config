@@ -83,7 +83,7 @@ in {
       # ChatGPT subscription through the Codex OAuth client.
       model = {
         provider = "openai-codex";
-        default = "gpt-5.6-terra";
+        default = "gpt-6.2-sol";
       };
 
       # The Codex CLI runs alongside Hermes with its own login. Both rotate
