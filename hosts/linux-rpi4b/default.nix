@@ -75,11 +75,6 @@
       "docker" # Docker access
     ];
 
-    # SSH key authentication - configured for this specific Pi
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICNBEKkYPumCLWgGGgvJ6Gr9FPtF8i1U5TBB2IrJnFV9"
-    ];
-
     # Allow setting passwords manually after first boot
     hashedPassword = null;
   };

@@ -68,12 +68,9 @@
   # Host-specific service configuration
   services = {
     # SSH configuration for remote management
-    openssh = {
-      enable = true;
-      settings = {
-        PermitRootLogin = lib.mkForce "no";
-        PasswordAuthentication = false;
-      };
+    openssh.settings = {
+      PermitRootLogin = lib.mkForce "no";
+      PasswordAuthentication = false;
     };
 
     # Tailscale VPN; oci-nixos reaches this host by its MagicDNS name to push
@@ -400,11 +397,6 @@
         "nas-users" # Access to NAS storage datasets
         "incus-admin" # Access to Incus management
         "libvirtd" # Access to libvirt
-      ];
-
-      # SSH key authentication - configure with your public key
-      openssh.authorizedKeys.keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICNBEKkYPumCLWgGGgvJ6Gr9FPtF8i1U5TBB2IrJnFV9"
       ];
 
       # Allow setting passwords manually after first boot

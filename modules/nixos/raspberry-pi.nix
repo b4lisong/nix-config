@@ -113,15 +113,12 @@ customized through options and overrides as needed.
   };
 
   # SSH configuration for secure remote access
-  services.openssh = {
-    enable = lib.mkDefault true;
-    settings = {
-      # Secure defaults for headless devices
-      PasswordAuthentication = lib.mkDefault false;
-      KbdInteractiveAuthentication = lib.mkDefault false;
-      # Root login disabled by default (can be overridden per host)
-      PermitRootLogin = lib.mkDefault "no";
-    };
+  services.openssh.settings = {
+    # Secure defaults for headless devices
+    PasswordAuthentication = lib.mkDefault false;
+    KbdInteractiveAuthentication = lib.mkDefault false;
+    # Root login disabled by default (can be overridden per host)
+    PermitRootLogin = lib.mkDefault "no";
   };
 
   # User groups for Pi hardware access

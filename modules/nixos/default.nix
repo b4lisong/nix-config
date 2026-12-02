@@ -76,6 +76,8 @@ It focuses on essential NixOS system services, security, and optimization.
 
   # System services
   services = {
+    openssh.enable = lib.mkDefault true;
+
     # Log management
     journald = {
       extraConfig = ''
@@ -204,6 +206,11 @@ It focuses on essential NixOS system services, security, and optimization.
 
   # User configuration defaults
   users = {
+    # Authorize the primary user's SSH key on every NixOS host.
+    users.${myvars.user.username}.openssh.authorizedKeys.keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICNBEKkYPumCLWgGGgvJ6Gr9FPtF8i1U5TBB2IrJnFV9"
+    ];
+
     # Enable mutable users for easier initial setup and password management
     mutableUsers = lib.mkDefault true;
 

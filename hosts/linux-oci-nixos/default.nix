@@ -105,12 +105,9 @@
   # Host-specific service configuration
   services = {
     # SSH configuration for remote management
-    openssh = {
-      enable = true;
-      settings = {
-        PermitRootLogin = lib.mkForce "no";
-        PasswordAuthentication = false;
-      };
+    openssh.settings = {
+      PermitRootLogin = lib.mkForce "no";
+      PasswordAuthentication = false;
     };
 
     # Tailscale VPN configuration
@@ -215,11 +212,6 @@
     extraGroups = [
       "wheel" # sudo access
       "docker" # Docker access
-    ];
-
-    # SSH key authentication
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICNBEKkYPumCLWgGGgvJ6Gr9FPtF8i1U5TBB2IrJnFV9"
     ];
 
     hashedPassword = null;

@@ -86,7 +86,7 @@ bootstrap the machine as above.
 ### Prerequisites
 - Raspberry Pi 4B (4GB+ RAM recommended)
 - MicroSD card (32GB+ recommended)
-- SSH key configured in `hosts/rpi4b/system.nix`
+- SSH access uses the public key in the [shared NixOS module](../modules/nixos/default.nix).
 
 ### Initial Deployment
 

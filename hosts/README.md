@@ -194,6 +194,10 @@ nix eval --expr 'builtins.currentSystem'
 
 #### Adding a Linux Host (NixOS)
 
+The [shared NixOS module](../modules/nixos/default.nix) enables OpenSSH by
+default and authorizes the primary user's SSH public key. Host modules can set
+their own SSH policy.
+
 ##### For x86_64 Linux Systems:
 
 1. **Create host configuration directory:**
@@ -244,12 +248,6 @@ nix eval --expr 'builtins.currentSystem'
          "audio"
          "video"
        ];
-     };
-
-     # Host-specific services
-     services = {
-       openssh.enable = true;
-       # Add other services as needed
      };
 
      # System state version
