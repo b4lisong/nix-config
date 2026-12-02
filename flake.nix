@@ -93,15 +93,18 @@ This architecture provides:
     haumea.inputs.nixpkgs.follows = "nixpkgs";
 
     # Claude Code CLI
-    claude-code.url = "github:sadjow/claude-code-nix";
+    claude-code.url = "github:sadjow/claude-code-nix/latest";
     claude-code.inputs.nixpkgs.follows = "nixpkgs-unstable";
+
+    # Codex CLI
+    codex-cli-nix.url = "github:sadjow/codex-cli-nix/latest";
+    codex-cli-nix.inputs.nixpkgs.follows = "nixpkgs-unstable";
 
     # Hermes Agent (oci-nixos Home Manager module). No `follows`: it builds
     # against its own pinned nixos-unstable, which is what upstream tests, and
     # keeping it separate means the weekly nixpkgs bump never changes the
-    # Hermes derivation. Hermes itself only moves on a manual
-    # `nix flake update hermes-agent`.
-    hermes-agent.url = "github:NousResearch/hermes-agent";
+    # Hermes derivation. The OCI tool updater advances this stable release tag.
+    hermes-agent.url = "github:NousResearch/hermes-agent/v0.23.6";
   };
 
   # Main function that generates what this flake provides

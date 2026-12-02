@@ -1,7 +1,6 @@
 {
   lib,
   pkgs,
-  pkgs-unstable,
   myvars,
   ...
 }: {
@@ -34,10 +33,8 @@
       gh # GitHub CLI, used to manage Actions workflows and pull requests
       python3
 
-      # Codex CLI, a coding agent Hermes hands work to alongside Claude Code.
-      # From unstable because, like Claude Code, it moves faster than the
-      # stable release cycle.
-      pkgs-unstable.codex
+      # Codex CLI from the host overlay
+      codex
     ];
 
     sessionVariables = {

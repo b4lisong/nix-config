@@ -4,6 +4,7 @@
   pkgs,
   myvars,
   claude-code,
+  codex-cli-nix,
   ...
 }: {
   imports = [
@@ -14,8 +15,10 @@
     ./nas-backup.nix
   ];
 
-  # Claude Code overlay
-  nixpkgs.overlays = [claude-code.overlays.default];
+  nixpkgs.overlays = [
+    claude-code.overlays.default
+    codex-cli-nix.overlays.default
+  ];
 
   # Host identification
   networking.hostName = myvars.hosts.oci-nixos.hostname;
@@ -264,7 +267,7 @@
     operation = "switch";
     upgrade = false;
     allowReboot = false;
-    dates = "daily";
+    dates = "*-*-* 00,06,12,18:00:00";
     randomizedDelaySec = "45min";
     fixedRandomDelay = true;
   };

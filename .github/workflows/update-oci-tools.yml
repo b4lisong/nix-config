@@ -1,0 +1,195 @@
+name: Update OCI tools
+
+on:
+  schedule:
+    # Each input is checked every six hours. Stagger the jobs so they normally
+    # build and publish against the latest main independently.
+    - cron: "15 */6 * * *"
+    - cron: "15 1,7,13,19 * * *"
+    - cron: "15 2,8,14,20 * * *"
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: Flake input to update
+        required: true
+        type: choice
+        options:
+          - claude-code
+          - codex-cli-nix
+          - hermes-agent
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-oci-tools
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      base: ${{ steps.update.outputs.base }}
+      tool: ${{ steps.update.outputs.tool }}
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        with:
+          determinate: false
+          extra-conf: |
+            extra-substituters = https://nix-community.cachix.org
+            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimXuKWsyFQjy8Z8QK7k+j9YQjKtXHOM=
+
+      - name: Update the selected input
+        id: update
+        env:
+          TOOL: ${{ inputs.tool }}
+          SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$TOOL" ]; then
+            case "$SCHEDULE" in
+              "15 */6 * * *") TOOL=claude-code ;;
+              "15 1,7,13,19 * * *") TOOL=codex-cli-nix ;;
+              "15 2,8,14,20 * * *") TOOL=hermes-agent ;;
+            esac
+          fi
+          case "$TOOL" in
+            claude-code|codex-cli-nix|hermes-agent) ;;
+            *) echo "Unexpected tool: $TOOL" >&2; exit 1 ;;
+          esac
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tool=$TOOL" >> "$GITHUB_OUTPUT"
+
+          if [ "$TOOL" = hermes-agent ]; then
+            release=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
+            python3 - "$release" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          release = sys.argv[1]
+          tag = r"v[0-9]+\.[0-9]+\.[0-9]+"
+          if not re.fullmatch(tag, release):
+              sys.exit(f"Unexpected Hermes stable tag: {release!r}")
+
+          flake = Path("flake.nix")
+          text = flake.read_text()
+          match = re.search(r'hermes-agent\.url = "github:NousResearch/hermes-agent/(' + tag + r')";', text)
+          if match is None:
+              sys.exit("Expected a versioned Hermes release in flake.nix")
+
+          def version(value):
+              return tuple(map(int, value[1:].split(".")))
+
+          if version(release) > version(match[1]):
+              flake.write_text(text[:match.start(1)] + release + text[match.end(1):])
+          PY
+          fi
+
+          nix flake update "$TOOL"
+          if git diff --quiet -- flake.nix flake.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          python3 - "$TOOL" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def other_inputs(lock, selected):
+              nodes = lock["nodes"]
+
+              def expand(reference):
+                  if isinstance(reference, list):
+                      return reference
+                  node = nodes[reference]
+                  return {
+                      **node,
+                      "inputs": {name: expand(child) for name, child in node.get("inputs", {}).items()},
+                  }
+
+              return {
+                  name: expand(reference)
+                  for name, reference in nodes[lock["root"]]["inputs"].items()
+                  if name != selected
+              }
+
+          before = json.loads(subprocess.check_output(["git", "show", "HEAD:flake.lock"]))
+          after = json.loads(Path("flake.lock").read_text())
+          if other_inputs(before, sys.argv[1]) != other_inputs(after, sys.argv[1]):
+              sys.exit("The update changed another flake input")
+          PY
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check the flake
+        if: steps.update.outputs.changed == 'true'
+        run: nix flake check --print-build-logs
+
+      - name: Use the b4lisong binary cache
+        if: steps.update.outputs.changed == 'true'
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: b4lisong
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build OCI and smoke-test its CLIs
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          system=$(nix build --print-build-logs --no-link --print-out-paths \
+            .#nixosConfigurations.oci-nixos.config.system.build.toplevel)
+          bash scripts/check-oci-tools.sh "$system"
+
+      - name: Upload the validated pins
+        if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-tool-pins
+          path: |
+            flake.nix
+            flake.lock
+          retention-days: 1
+
+  publish:
+    needs: validate
+    if: needs.validate.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out the validated base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.base }}
+
+      - name: Download the validated pins
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oci-tool-pins
+
+      - name: Publish the update
+        env:
+          TOOL: ${{ needs.validate.outputs.tool }}
+        run: |
+          git add -- flake.nix flake.lock
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "chore(oci-nixos): update $TOOL"
+          # A plain push refuses to overwrite main if it advanced during validation.
+          git push origin HEAD:refs/heads/main
+
+      - name: Trigger the shared deployment gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run promote-deploy.yml --ref main

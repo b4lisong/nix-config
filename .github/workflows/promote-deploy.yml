@@ -1,7 +1,7 @@
 # Promotion gate for the deployment branch.
 #
 # oci-nixos and nas both run `nixos-rebuild switch --flake
-# github:b4lisong/nix-config/deploy#<host>` on a daily timer, so whatever sits
+# github:b4lisong/nix-config/deploy#<host>` on their upgrade timers, so whatever sits
 # at the tip of `deploy` is what both servers activate. This workflow is the
 # only thing that writes to that branch: it revalidates every commit that
 # reaches `main` and fast-forwards `deploy` only if every deployed host's
@@ -86,6 +86,12 @@ jobs:
         run: |
           nix build --print-build-logs --no-link \
             ".#nixosConfigurations.${HOST}.config.system.build.toplevel"
+
+      - name: Smoke-test the OCI CLIs
+        if: matrix.host == 'oci-nixos'
+        run: |
+          system=$(nix path-info .#nixosConfigurations.oci-nixos.config.system.build.toplevel)
+          bash scripts/check-oci-tools.sh "$system"
 
   promote:
     needs: [check, build]
