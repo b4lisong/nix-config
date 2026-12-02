@@ -192,22 +192,32 @@ jobs:
             extra-substituters = https://nix-community.cachix.org
             extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimXuKWsyFQjy8Z8QK7k+j9YQjKtXHOM=
 
-      # Pulls from and pushes to the repo's own cache. Daemon mode (the
-      # default) pushes only paths built in this job, never ones substituted
-      # from the public caches, so in practice it uploads Hermes Agent and
-      # little else, and each Hermes revision is built once.
       - name: Use the b4lisong binary cache
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
           name: b4lisong
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
 
       - name: Build the ${{ matrix.host }} system closure
+        id: build
         env:
           HOST: ${{ matrix.host }}
         run: |
-          nix build --print-build-logs --no-link \
-            ".#nixosConfigurations.${HOST}.config.system.build.toplevel"
+          system=$(nix build --print-build-logs --no-link --print-out-paths \
+            ".#nixosConfigurations.${HOST}.config.system.build.toplevel")
+          echo "system=$system" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the OCI CLIs
+        if: matrix.host == 'oci-nixos'
+        env:
+          SYSTEM: ${{ steps.build.outputs.system }}
+        run: bash scripts/check-oci-tools.sh "$SYSTEM"
+
+      - name: Push the ${{ matrix.host }} runtime closure to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          SYSTEM: ${{ steps.build.outputs.system }}
+        run: cachix push b4lisong "$SYSTEM"
 
   pull-request:
     needs: [update, build]

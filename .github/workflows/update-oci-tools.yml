@@ -132,23 +132,32 @@ jobs:
           PY
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Check the flake
-        if: steps.update.outputs.changed == 'true'
-        run: nix flake check --print-build-logs
-
       - name: Use the b4lisong binary cache
         if: steps.update.outputs.changed == 'true'
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
           name: b4lisong
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+
+      - name: Check the flake
+        if: steps.update.outputs.changed == 'true'
+        run: nix flake check --print-build-logs
 
       - name: Build OCI and smoke-test its CLIs
+        id: build
         if: steps.update.outputs.changed == 'true'
         run: |
           system=$(nix build --print-build-logs --no-link --print-out-paths \
             .#nixosConfigurations.oci-nixos.config.system.build.toplevel)
           bash scripts/check-oci-tools.sh "$system"
+          echo "system=$system" >> "$GITHUB_OUTPUT"
+
+      - name: Push the OCI runtime closure to Cachix
+        if: steps.update.outputs.changed == 'true'
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          SYSTEM: ${{ steps.build.outputs.system }}
+        run: cachix push b4lisong "$SYSTEM"
 
       - name: Upload the validated pins
         if: steps.update.outputs.changed == 'true'
