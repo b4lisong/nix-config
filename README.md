@@ -69,7 +69,6 @@ Hosts include:
 
 **macOS (Darwin):**
 * `darwin-m5mba` (aarch64-darwin) – Personal MacBook Air 15" (M5), replacing a2251
-* `darwin-sksm3` (aarch64-darwin) – Work MacBook (Apple Silicon) - actively used
 
 **Linux (NixOS):**
 * `linux-rpi4b` (aarch64-linux) – Raspberry Pi 4B with embedded development environment
@@ -77,7 +76,7 @@ Hosts include:
 * `linux-nixvm` (aarch64-linux) – NixOS VM for testing and development
 
 See the [host management guide](hosts/README.md) for adding and retiring hosts.
-The [archive](archive/README.md) contains the retired Intel MacBook Pro configuration.
+The [archive](archive/README.md) contains retired Mac configurations.
 
 ## Variables
 
@@ -103,7 +102,6 @@ just show-platform    # Show detected platform and hostname
 **macOS (Darwin):**
 ```bash
 sudo darwin-rebuild switch --flake .#m5mba
-sudo darwin-rebuild switch --flake .#sksm3
 ```
 
 **NixOS (Linux):**

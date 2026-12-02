@@ -46,12 +46,6 @@
       description = "Personal MacBook Air 15\" (M5)";
     };
 
-    sksm3 = {
-      hostname = "sksm3";
-      system = "aarch64-darwin";
-      description = "Work MacBook";
-    };
-
     rpi4b = {
       hostname = "rpi4b";
       system = "aarch64-linux";

@@ -21,7 +21,7 @@ outputs/                           # Auto-discovery system
 ├── aarch64-darwin/                 # Apple Silicon macOS
 │   ├── default.nix               # Architecture controller
 │   └── src/
-│       └── sksm3.nix             # Auto-discovered hosts
+│       └── m5mba.nix             # Auto-discovered hosts
 ├── aarch64-linux/                 # ARM64 Linux
 │   └── src/
 │       ├── rpi4b.nix             # Auto-discovered hosts
@@ -32,7 +32,6 @@ outputs/                           # Auto-discovery system
 
 hosts/                             # Host configurations
 ├── darwin-m5mba/                 # macOS host configs
-├── darwin-sksm3/
 ├── linux-rpi4b/                  # Linux host configs
 │   ├── default.nix               # System configuration
 │   └── home.nix                  # Home Manager configuration
