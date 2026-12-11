@@ -100,7 +100,7 @@ This architecture provides:
     # against its own pinned nixos-unstable, which is what upstream tests, and
     # keeping it separate means the weekly nixpkgs bump never changes the
     # Hermes derivation. The OCI tool updater advances this stable release tag.
-    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.0";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.1";
   };
 
   # Main function that generates what this flake provides
