@@ -17,6 +17,9 @@
 
     # Hermes Agent gateway, administering this host and the NAS
     ./hermes.nix
+
+    # Conduit push plugin for Hermes
+    ./hermes-conduit.nix
   ];
 
   # Home Manager configuration
