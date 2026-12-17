@@ -53,21 +53,28 @@
   # to it. The dashboard serves it alongside the default profile, and its auth
   # falls back to the default profile's login. It shares the default's model,
   # external-login policy and GPT-Live billing guards (the guards and the
-  # conduit_push plugin come from hermes-conduit.nix). Its approvals start from
-  # the default's and override two keys, at the operator's request: an
-  # auxiliary model judges flagged commands ("smart" rather than manual), and
-  # the deny list is empty, so the default profile's deny globs do not apply
-  # here. Its plugin list also differs: it enables only conduit_push.
+  # conduit_push plugin come from hermes-conduit.nix). By the operator's
+  # policy, its approvals start from the default's but turn command approval
+  # off (the string "off"; JSON keeps it from becoming a YAML boolean) and
+  # empty the deny list, so the default profile's deny globs do not apply here.
+  # protected_instruction_files keeps a human approval on file-tool edits to
+  # agent instruction files; it does not cover writes made through the shell.
+  # Commands run on the local backend with a 600-second timeout. Its plugin
+  # list also differs: it enables only conduit_push.
   hermesYoloProfile = {
     inherit (hermesSettings) model;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
     approvals =
       hermesSettings.approvals
       // {
-        mode = "smart";
+        mode = "off";
         deny = [];
       };
-    terminal.backend = "local";
+    security.protected_instruction_files = true;
+    terminal = {
+      backend = "local";
+      timeout = 600;
+    };
     plugins.enabled = ["conduit_push"];
     voice.gpt_live = {
       inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
