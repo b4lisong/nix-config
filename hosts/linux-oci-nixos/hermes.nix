@@ -52,15 +52,21 @@
   # the profile's identity, and the .managed marker stops the app from writing
   # to it. The dashboard serves it alongside the default profile, and its auth
   # falls back to the default profile's login. It shares the default's model,
-  # deny rules, external-login policy and GPT-Live billing guards (the guards
-  # and the conduit_push plugin come from hermes-conduit.nix). It differs in
-  # approval mode: an auxiliary model judges flagged commands here, while the
-  # default profile stays manual. The deny globs still block outright. Its
-  # plugin list also differs: it enables only conduit_push.
+  # external-login policy and GPT-Live billing guards (the guards and the
+  # conduit_push plugin come from hermes-conduit.nix). Its approvals start from
+  # the default's and override two keys, at the operator's request: an
+  # auxiliary model judges flagged commands ("smart" rather than manual), and
+  # the deny list is empty, so the default profile's deny globs do not apply
+  # here. Its plugin list also differs: it enables only conduit_push.
   hermesYoloProfile = {
     inherit (hermesSettings) model;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
-    approvals = hermesSettings.approvals // {mode = "smart";};
+    approvals =
+      hermesSettings.approvals
+      // {
+        mode = "smart";
+        deny = [];
+      };
     terminal.backend = "local";
     plugins.enabled = ["conduit_push"];
     voice.gpt_live = {
@@ -70,9 +76,8 @@
 
   # The profile's display metadata. "Hermes-YOLO" is only a label shown in the
   # dashboard and app; it is not a permission mode and grants nothing. The
-  # profile's behaviour comes from its config.yaml above: approvals stay in
-  # "smart" mode and the deny globs still block outright, exactly as before
-  # the rename. previous_names records the old profile ID.
+  # profile's behaviour comes from its config.yaml above. previous_names
+  # records the old profile ID.
   hermesYoloProfileMeta = {
     display_name = "Hermes-YOLO";
     previous_names = ["smart"];
