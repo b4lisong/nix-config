@@ -45,6 +45,28 @@
       "PATH=/run/wrappers/bin:/etc/profiles/per-user/${username}/bin:/run/current-system/sw/bin"
     ];
   };
+
+  hermesSettings = config.services.hermes-agent.settings;
+
+  # The "smart" named profile. Its config.yaml marks the profile's identity,
+  # and the .managed marker stops the app from writing to it. The dashboard
+  # serves it alongside the default profile, and its auth falls back to the
+  # default profile's login. It shares the default's model, deny rules,
+  # external-login policy and GPT-Live billing guards (the guards and the
+  # conduit_push plugin come from hermes-conduit.nix). It differs in approval
+  # mode: an auxiliary model judges flagged commands here, while the default
+  # profile stays manual. The deny globs still block outright. Its plugin list
+  # also differs: it enables only conduit_push.
+  smartProfile = {
+    inherit (hermesSettings) model;
+    auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
+    approvals = hermesSettings.approvals // {mode = "smart";};
+    terminal.backend = "local";
+    plugins.enabled = ["conduit_push"];
+    voice.gpt_live = {
+      inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
+    };
+  };
 in {
   imports = [hermes-agent.homeManagerModules.default];
 
@@ -108,6 +130,24 @@ in {
       terminal.backend = "local";
     };
   };
+
+  # JSON is valid YAML.
+  home.file = {
+    ".hermes/profiles/smart/config.yaml".text = builtins.toJSON smartProfile;
+    ".hermes/profiles/smart/.managed".text = "home-manager";
+  };
+
+  # A managed Hermes home refuses to start unless these state directories
+  # already exist and are writable (MANAGED_REQUIRED_SUBDIRS upstream).
+  # `mkdir -p -m` leaves existing directories and their modes untouched.
+  home.activation.hermesSmartProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+    run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/smart/${d}") [
+      "cron"
+      "sessions"
+      "logs"
+      "memories"
+    ]}
+  '';
 
   systemd.user.services.hermes-agent.Service = adminAgentService;
   systemd.user.services.hermes-backend.Service = adminAgentService;
