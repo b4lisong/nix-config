@@ -7,10 +7,18 @@
 # The model login is not an env var: `hermes auth add openai-codex` stores it
 # in ~/.hermes/auth.json, which activation never overwrites.
 #
-# The agent's standing instructions, ~/.hermes/SOUL.md, are deliberately
-# unmanaged: they change often while tuning the agent, and describe this
-# infrastructure in more detail than belongs in a public repo. The hard limits
-# (approvals, deny rules) live in `settings` below and stay declarative.
+# Each profile's SOUL.md (~/.hermes/SOUL.md for the default profile, and one
+# under each named profile's directory) holds only that profile's identity. It
+# is deliberately unmanaged so it can be tuned without a rebuild.
+#
+# The instructions both profiles share live in one private file,
+# ~/.hermes/shared/OPERATING.md. It is unmanaged because it changes often and
+# describes this infrastructure in more detail than belongs in a public repo.
+# The operating-policy plugin (./operating-policy) rereads it on every render
+# for both profiles and adds it to the system prompt, or a STOP notice if the
+# file is missing or unsafe. Both profiles treat it as a protected instruction
+# file. The hard limits (approvals, deny rules) live in `settings` below and
+# stay declarative.
 {
   config,
   lib,
@@ -25,7 +33,59 @@
   lock = builtins.fromJSON (builtins.readFile ../../flake.lock);
   hermesPin = lock.nodes.${lock.nodes.${lock.root}.inputs.hermes-agent};
   releaseVersion = builtins.match "v([0-9]+\\.[0-9]+\\.[0-9]+)" (hermesPin.original.ref or "");
-  upstreamPackage = hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default;
+
+  # Build-only workaround: a resumed session loses plugin prompt sections
+  # (operating-policy, both profiles). The pinned agent/system_prompt.py
+  # appends the "after_memory" plugin blocks before _active_profile_line, while
+  # _restore_plugin_prompt_sections requires the plugin block to end right
+  # before the "Conversation started" timestamp line. The parser is unchanged;
+  # this moves that one line to sit immediately before the timestamp line.
+  # The venv's site-packages/agent is a symlink to the sealed package, so it is
+  # replaced by a directory linking every original child except
+  # system_prompt.py (rewritten from the original) and __pycache__. The sealed
+  # source is never modified. Remove this override once upstream emits the
+  # plugin blocks immediately before the timestamp line; confirm by checking
+  # that tests/test_operating_policy.py passes against the unpatched package.
+  promptOrderFix = ''
+    pluginLine='    volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent), "after_memory"))'
+    timestampLine='    volatile_parts.append(_timestamp_line(agent))'
+    for agentDir in "$out"/lib/python*/site-packages/agent; do
+      if [ ! -L "$agentDir" ]; then
+        echo "hermes prompt-order fix: $agentDir is not a symlink" >&2
+        exit 1
+      fi
+      sealed=$(readlink -f "$agentDir")
+      unlink "$agentDir"
+      mkdir "$agentDir"
+      for child in "$sealed"/*; do
+        case "$(basename "$child")" in
+          system_prompt.py | __pycache__) ;;
+          *) ln -s "$child" "$agentDir/" ;;
+        esac
+      done
+      substitute "$sealed/system_prompt.py" "$agentDir/system_prompt.py" \
+        --replace-fail $'\n'"$pluginLine"$'\n' $'\n' \
+        --replace-fail $'\n'"$timestampLine"$'\n' $'\n'"$pluginLine"$'\n'"$timestampLine"$'\n'
+      if [ "$(grep -cxF "$pluginLine" "$agentDir/system_prompt.py")" != 1 ]; then
+        echo "hermes prompt-order fix: expected one plugin line" >&2
+        exit 1
+      fi
+    done
+  '';
+  upstreamPackage = hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override (args: {
+    callPackage = path: params: let
+      result = args.callPackage path params;
+    in
+      if baseNameOf (toString path) != "python.nix"
+      then result
+      else
+        result
+        // {
+          venv = result.venv.overrideAttrs (old: {
+            postFixup = (old.postFixup or "") + promptOrderFix;
+          });
+        };
+  });
 
   # The module hardens its units for an agent that should not escalate. This
   # one is meant to administer the host, so three settings are relaxed on both
@@ -58,9 +118,13 @@
   # off (the string "off"; JSON keeps it from becoming a YAML boolean) and
   # empty the deny list, so the default profile's deny globs do not apply here.
   # protected_instruction_files keeps a human approval on file-tool edits to
-  # agent instruction files; it does not cover writes made through the shell.
-  # Commands run on the local backend with a 600-second timeout. Its plugin
-  # list also differs: it enables only conduit_push.
+  # agent instruction files, with OPERATING.md added to them; it does not cover
+  # writes made through the shell. Commands run on the local backend with a
+  # 600-second timeout. Its plugin list also differs: it enables only
+  # conduit_push and operating-policy. It loads skills only from selected
+  # category subdirectories of the default profile's skills directory (agents,
+  # software development, notes, devops and host operations), so it shares the
+  # coding, ops and note skills without indexing unrelated ones.
   hermesYoloProfile = {
     inherit (hermesSettings) model;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
@@ -70,12 +134,22 @@
         mode = "off";
         deny = [];
       };
-    security.protected_instruction_files = true;
+    security = {
+      protected_instruction_files = true;
+      protected_instruction_extra_patterns = ["OPERATING.md"];
+    };
     terminal = {
       backend = "local";
       timeout = 600;
     };
-    plugins.enabled = ["conduit_push"];
+    plugins.enabled = ["conduit_push" "operating-policy"];
+    skills.external_dirs = map (dir: "${config.home.homeDirectory}/.hermes/skills/${dir}") [
+      "autonomous-ai-agents"
+      "software-development"
+      "note-taking"
+      "devops"
+      "host-operations"
+    ];
     voice.gpt_live = {
       inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
     };
@@ -150,6 +224,20 @@ in {
       };
 
       terminal.backend = "local";
+
+      # The activation merge replaces lists rather than appending to them, so
+      # this restates the plugins already enabled on the host.
+      plugins.enabled = [
+        "google"
+        "hermes-mobile-app-connector"
+        "qqbot"
+        "weixin"
+        "conduit_push"
+        "operating-policy"
+      ];
+
+      # File-tool edits to the operating policy need a human approval.
+      security.protected_instruction_extra_patterns = ["OPERATING.md"];
     };
   };
 
@@ -158,6 +246,10 @@ in {
     ".hermes/profiles/hermes-yolo/config.yaml".text = builtins.toJSON hermesYoloProfile;
     ".hermes/profiles/hermes-yolo/profile.yaml".text = builtins.toJSON hermesYoloProfileMeta;
     ".hermes/profiles/hermes-yolo/.managed".text = "home-manager";
+
+    # Both profiles link the same plugin under its manifest name.
+    ".hermes/plugins/operating-policy".source = ./operating-policy;
+    ".hermes/profiles/hermes-yolo/plugins/operating-policy".source = ./operating-policy;
 
     # The old smart profile's state.db and SOUL.md still identify it, so park
     # its gateway with this marker instead of deleting the profile's data.

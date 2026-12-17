@@ -1,0 +1,5 @@
+name: operating-policy
+manifest_version: 1
+version: 1.0.0
+description: Adds the operator's shared operating policy to the system prompt, reread on every render.
+kind: standalone

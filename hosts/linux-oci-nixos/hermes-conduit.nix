@@ -29,16 +29,6 @@ in {
     extraPlugins = [conduitPush];
 
     settings = {
-      # The activation merge replaces lists rather than appending to them, so
-      # this restates the plugins already enabled on the host.
-      plugins.enabled = [
-        "google"
-        "hermes-mobile-app-connector"
-        "qqbot"
-        "weixin"
-        "conduit_push"
-      ];
-
       # GPT-Live from Conduit requests ChatGPT subscription access through the
       # existing openai-codex login, subject to the account's eligibility; this
       # does not guarantee subscription billing. API-key billing stays off on
