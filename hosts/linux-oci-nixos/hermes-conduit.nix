@@ -47,7 +47,7 @@ in {
   home.file = {
     ".hermes/profiles/smart/config.yaml".text = builtins.toJSON smartProfile;
     ".hermes/profiles/smart/.managed".text = "home-manager";
-    ".hermes/profiles/smart/plugins/nix-managed-conduit_push".source = conduitPush;
+    ".hermes/profiles/smart/plugins/conduit_push".source = conduitPush;
   };
 
   # A managed Hermes home refuses to start unless these state directories
