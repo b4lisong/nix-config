@@ -48,16 +48,16 @@
 
   hermesSettings = config.services.hermes-agent.settings;
 
-  # The "smart" named profile. Its config.yaml marks the profile's identity,
-  # and the .managed marker stops the app from writing to it. The dashboard
-  # serves it alongside the default profile, and its auth falls back to the
-  # default profile's login. It shares the default's model, deny rules,
-  # external-login policy and GPT-Live billing guards (the guards and the
-  # conduit_push plugin come from hermes-conduit.nix). It differs in approval
-  # mode: an auxiliary model judges flagged commands here, while the default
-  # profile stays manual. The deny globs still block outright. Its plugin list
-  # also differs: it enables only conduit_push.
-  smartProfile = {
+  # The "hermes-yolo" named profile (formerly "smart"). Its config.yaml marks
+  # the profile's identity, and the .managed marker stops the app from writing
+  # to it. The dashboard serves it alongside the default profile, and its auth
+  # falls back to the default profile's login. It shares the default's model,
+  # deny rules, external-login policy and GPT-Live billing guards (the guards
+  # and the conduit_push plugin come from hermes-conduit.nix). It differs in
+  # approval mode: an auxiliary model judges flagged commands here, while the
+  # default profile stays manual. The deny globs still block outright. Its
+  # plugin list also differs: it enables only conduit_push.
+  hermesYoloProfile = {
     inherit (hermesSettings) model;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
     approvals = hermesSettings.approvals // {mode = "smart";};
@@ -66,6 +66,16 @@
     voice.gpt_live = {
       inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
     };
+  };
+
+  # The profile's display metadata. "Hermes-YOLO" is only a label shown in the
+  # dashboard and app; it is not a permission mode and grants nothing. The
+  # profile's behaviour comes from its config.yaml above: approvals stay in
+  # "smart" mode and the deny globs still block outright, exactly as before
+  # the rename. previous_names records the old profile ID.
+  hermesYoloProfileMeta = {
+    display_name = "Hermes-YOLO";
+    previous_names = ["smart"];
   };
 in {
   imports = [hermes-agent.homeManagerModules.default];
@@ -133,15 +143,20 @@ in {
 
   # JSON is valid YAML.
   home.file = {
-    ".hermes/profiles/smart/config.yaml".text = builtins.toJSON smartProfile;
-    ".hermes/profiles/smart/.managed".text = "home-manager";
+    ".hermes/profiles/hermes-yolo/config.yaml".text = builtins.toJSON hermesYoloProfile;
+    ".hermes/profiles/hermes-yolo/profile.yaml".text = builtins.toJSON hermesYoloProfileMeta;
+    ".hermes/profiles/hermes-yolo/.managed".text = "home-manager";
+
+    # The old smart profile's state.db and SOUL.md still identify it, so park
+    # its gateway with this marker instead of deleting the profile's data.
+    ".hermes/profiles/smart/gateway.parked".text = "";
   };
 
   # A managed Hermes home refuses to start unless these state directories
   # already exist and are writable (MANAGED_REQUIRED_SUBDIRS upstream).
   # `mkdir -p -m` leaves existing directories and their modes untouched.
-  home.activation.hermesSmartProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
-    run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/smart/${d}") [
+  home.activation.hermesYoloProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+    run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/hermes-yolo/${d}") [
       "cron"
       "sessions"
       "logs"
