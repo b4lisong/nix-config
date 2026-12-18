@@ -88,9 +88,8 @@
   });
 
   # The module hardens its units for an agent that should not escalate. This
-  # one is meant to administer the host, so three settings are relaxed on both
-  # units that run agents: the gateway (Telegram chats) and the backend, which
-  # spawns the agent workers for dashboard chats.
+  # one is meant to administer the host, so three settings are relaxed on the
+  # gateway unit, which runs the agents for Telegram and Webapp chats.
   #   NoNewPrivileges  would make setuid sudo refuse to run.
   #   PrivateTmp       would hide tmux sockets in /tmp/tmux-<uid>, so the user
   #                    could not attach to sessions Hermes starts.
@@ -110,7 +109,7 @@
 
   # The "hermes-yolo" named profile (formerly "smart"). Its config.yaml marks
   # the profile's identity, and the .managed marker stops the app from writing
-  # to it. The dashboard serves it alongside the default profile, and its auth
+  # to it. The Webapp serves it alongside the default profile, and its auth
   # falls back to the default profile's login. It shares the default's model,
   # external-login policy and GPT-Live billing guards (the guards and the
   # conduit_push plugin come from hermes-conduit.nix). By the operator's
@@ -148,7 +147,7 @@
   };
 
   # The profile's display metadata. "Hermes-YOLO" is only a label shown in the
-  # dashboard and app; it is not a permission mode and grants nothing. The
+  # Webapp and app; it is not a permission mode and grants nothing. The
   # profile's behaviour comes from its config.yaml above. previous_names
   # records the old profile ID.
   hermesYoloProfileMeta = {
@@ -239,12 +238,6 @@ in {
       then upstreamPackage.override {version = builtins.head releaseVersion;}
       else upstreamPackage;
 
-    backend = {
-      mode = "dashboard";
-      host = "0.0.0.0";
-      port = 9119;
-    };
-
     environmentFiles = ["${config.home.homeDirectory}/.config/hermes/secrets.env"];
 
     settings = {
@@ -252,6 +245,16 @@ in {
         # Trust only the reverse proxy (Caddy) for forwarded headers. Rootless
         # Docker containers reach the host from 10.0.0.163, not a bridge IP.
         trusted_proxies = ["10.0.0.163"];
+      };
+
+      # The gateway serves the Webapp. The public URL stays in the untracked
+      # environment file; Nix emits the literal placeholder for Hermes to
+      # resolve from the service environment.
+      webapp = {
+        enabled = true;
+        host = "0.0.0.0";
+        port = 9119;
+        public_url = "\${HERMES_DASHBOARD_PUBLIC_URL}";
       };
 
       # The admin ID stays in the untracked environment file; Nix emits the
@@ -353,6 +356,13 @@ in {
     };
   };
 
-  systemd.user.services.hermes-agent.Service = adminAgentService;
-  systemd.user.services.hermes-backend.Service = adminAgentService;
+  systemd.user.services.hermes-agent = {
+    # Activation writes config.yaml, not the unit, so a settings change alone
+    # would not restart the gateway. Hashing the Webapp settings into the unit
+    # makes a change to them restart it on switch.
+    Unit.X-Restart-Triggers = [
+      (builtins.hashString "sha256" (builtins.toJSON hermesSettings.webapp))
+    ];
+    Service = adminAgentService;
+  };
 }
