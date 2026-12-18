@@ -45,6 +45,12 @@
     };
   };
 
+  programs.ssh.settings.${myvars.hosts.nas.hostname} = {
+    ControlMaster = "auto";
+    ControlPath = "/run/user/%i/ssh-%C";
+    ControlPersist = "10m";
+  };
+
   # Cloud server specific shell configuration
   programs.zsh = {
     shellAliases = {
