@@ -125,6 +125,7 @@
   # directory (see sharedSkillsDir below).
   hermesYoloProfile = {
     inherit (hermesSettings) model;
+    agent.reasoning_effort = hermesSettings.agent.reasoning_effort;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
     approvals =
       hermesSettings.approvals
@@ -262,6 +263,7 @@ in {
         provider = "openai-codex";
         default = "gpt-6.3-astra-900k";
       };
+      agent.reasoning_effort = "medium";
 
       # The Codex CLI runs alongside Hermes with its own login. Both rotate
       # single-use refresh tokens, so borrowing ~/.codex/auth.json would let
