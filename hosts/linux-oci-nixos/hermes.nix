@@ -121,10 +121,8 @@
   # agent instruction files, with OPERATING.md added to them; it does not cover
   # writes made through the shell. Commands run on the local backend with a
   # 600-second timeout. Its plugin list also differs: it enables only
-  # conduit_push and operating-policy. It loads skills only from selected
-  # category subdirectories of the default profile's skills directory (agents,
-  # software development, notes, devops and host operations), so it shares the
-  # coding, ops and note skills without indexing unrelated ones.
+  # conduit_push and operating-policy. Its skills come from the shared skills
+  # directory (see sharedSkillsDir below).
   hermesYoloProfile = {
     inherit (hermesSettings) model;
     auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
@@ -143,13 +141,6 @@
       timeout = 600;
     };
     plugins.enabled = ["conduit_push" "operating-policy"];
-    skills.external_dirs = map (dir: "${config.home.homeDirectory}/.hermes/skills/${dir}") [
-      "autonomous-ai-agents"
-      "software-development"
-      "note-taking"
-      "devops"
-      "host-operations"
-    ];
     voice.gpt_live = {
       inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
     };
@@ -163,6 +154,74 @@
     display_name = "Hermes-YOLO";
     previous_names = ["smart"];
   };
+
+  # Every profile uses one writable skills directory. Bundled skill sync and
+  # Hub installs write to each profile's own skills path, so the default
+  # profile's ~/.hermes/skills and each managed named profile's skills path
+  # are symlinks to ~/.hermes/shared/skills. Managed named profiles are found
+  # from the config.yaml files home.file manages, so a new one is covered
+  # automatically. Activation never moves, copies or deletes skills: the
+  # operator stages the shared directory and clears the old per-profile skills
+  # paths before activating. Anything else at a skills path, including a
+  # wrong or dangling symlink, stops activation before writeBoundary.
+  sharedSkillsDir = "${config.home.homeDirectory}/.hermes/shared/skills";
+  managedProfileNames = lib.unique (lib.concatMap (file: let
+    found = builtins.match "\\.hermes/profiles/([^/]+)/config\\.yaml" file.target;
+  in
+    if found == null
+    then []
+    else found) (lib.attrValues config.home.file));
+  profileSkillsPaths =
+    ["${config.home.homeDirectory}/.hermes/skills"]
+    ++ map (name: "${config.home.homeDirectory}/.hermes/profiles/${name}/skills") managedProfileNames;
+
+  coreutils = "${pkgs.coreutils}/bin";
+  # Read-only checks, shared by the check and link activation entries.
+  # hermesSkillsDir PATH MASK [MODE]: PATH is a real directory owned by the
+  # user with no mode bits from MASK set and, if MODE is given, a mode (as
+  # printed by `stat -c %a`) exactly equal to MODE. The shared skills directory
+  # must be exactly 700: private, and still readable, writable and traversable
+  # by the user.
+  sharedSkillsGuard = ''
+    hermesSkillsFail() {
+      errorEcho "Hermes shared skills: $1"
+      exit 1
+    }
+    hermesSkillsDir() {
+      local mode
+      if [ -L "$1" ] || [ ! -d "$1" ]; then
+        hermesSkillsFail "$1 is not a real directory"
+      fi
+      if [ "$(${coreutils}/stat -c %u -- "$1")" != "$(${coreutils}/id -u)" ]; then
+        hermesSkillsFail "$1 is not owned by $(${coreutils}/id -un)"
+      fi
+      mode=$(${coreutils}/stat -c %a -- "$1")
+      if (( (8#$mode & $2) != 0 )); then
+        hermesSkillsFail "$1 has mode $mode; it must be private (e.g. 0700)"
+      fi
+      if [ "$#" -ge 3 ] && [ "$mode" != "$3" ]; then
+        hermesSkillsFail "$1 has mode $mode; it must be exactly 0$3"
+      fi
+    }
+    hermesSkillsCheck() {
+      local link parent target
+      hermesSkillsDir ${lib.escapeShellArg (dirOf sharedSkillsDir)} 8#022
+      hermesSkillsDir ${lib.escapeShellArg sharedSkillsDir} 8#077 700
+      for link in ${lib.escapeShellArgs profileSkillsPaths}; do
+        if [ -L "$link" ]; then
+          if ! IFS= read -r -d "" target < <(${coreutils}/readlink -z -- "$link") || [ "$target" != ${lib.escapeShellArg sharedSkillsDir} ]; then
+            hermesSkillsFail "$link is a symlink, but not to ${sharedSkillsDir}"
+          fi
+        elif [ -e "$link" ]; then
+          hermesSkillsFail "$link exists; migrate it to ${sharedSkillsDir} and remove it first"
+        fi
+        parent=$(${coreutils}/dirname -- "$link")
+        if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then
+          hermesSkillsFail "$parent is not a real directory"
+        fi
+      done
+    }
+  '';
 in {
   imports = [hermes-agent.homeManagerModules.default];
 
@@ -241,32 +300,56 @@ in {
     };
   };
 
-  # JSON is valid YAML.
-  home.file = {
-    ".hermes/profiles/hermes-yolo/config.yaml".text = builtins.toJSON hermesYoloProfile;
-    ".hermes/profiles/hermes-yolo/profile.yaml".text = builtins.toJSON hermesYoloProfileMeta;
-    ".hermes/profiles/hermes-yolo/.managed".text = "home-manager";
+  home = {
+    # JSON is valid YAML.
+    file = {
+      ".hermes/profiles/hermes-yolo/config.yaml".text = builtins.toJSON hermesYoloProfile;
+      ".hermes/profiles/hermes-yolo/profile.yaml".text = builtins.toJSON hermesYoloProfileMeta;
+      ".hermes/profiles/hermes-yolo/.managed".text = "home-manager";
 
-    # Both profiles link the same plugin under its manifest name.
-    ".hermes/plugins/operating-policy".source = ./operating-policy;
-    ".hermes/profiles/hermes-yolo/plugins/operating-policy".source = ./operating-policy;
+      # Both profiles link the same plugin under its manifest name.
+      ".hermes/plugins/operating-policy".source = ./operating-policy;
+      ".hermes/profiles/hermes-yolo/plugins/operating-policy".source = ./operating-policy;
 
-    # The old smart profile's state.db and SOUL.md still identify it, so park
-    # its gateway with this marker instead of deleting the profile's data.
-    ".hermes/profiles/smart/gateway.parked".text = "";
+      # The old smart profile's state.db and SOUL.md still identify it, so park
+      # its gateway with this marker instead of deleting the profile's data.
+      ".hermes/profiles/smart/gateway.parked".text = "";
+    };
+
+    activation = {
+      # A managed Hermes home refuses to start unless these state directories
+      # already exist and are writable (MANAGED_REQUIRED_SUBDIRS upstream).
+      # `mkdir -p -m` leaves existing directories and their modes untouched.
+      hermesYoloProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+        run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/hermes-yolo/${d}") [
+          "cron"
+          "sessions"
+          "logs"
+          "memories"
+        ]}
+      '';
+
+      # Validate every skills path and the shared target before any writes. These
+      # checks are read-only, so they also run (and can fail) in a dry run.
+      hermesSharedSkillsCheck = lib.hm.dag.entryBefore ["writeBoundary"] ''
+        ${sharedSkillsGuard}
+        hermesSkillsCheck
+      '';
+
+      # Create only the missing links; an exact existing link is left alone. The
+      # checks rerun first in case anything changed since the check entry. After
+      # linkGeneration, each managed profile's directory exists, and `ln -sT`
+      # refuses to replace or descend into anything that appeared since.
+      hermesSharedSkillsLinks = lib.hm.dag.entryAfter ["linkGeneration" "hermesSharedSkillsCheck"] ''
+        hermesSkillsCheck
+        for link in ${lib.escapeShellArgs profileSkillsPaths}; do
+          if [ ! -L "$link" ]; then
+            run ${coreutils}/ln -sT -- ${lib.escapeShellArg sharedSkillsDir} "$link"
+          fi
+        done
+      '';
+    };
   };
-
-  # A managed Hermes home refuses to start unless these state directories
-  # already exist and are writable (MANAGED_REQUIRED_SUBDIRS upstream).
-  # `mkdir -p -m` leaves existing directories and their modes untouched.
-  home.activation.hermesYoloProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
-    run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/hermes-yolo/${d}") [
-      "cron"
-      "sessions"
-      "logs"
-      "memories"
-    ]}
-  '';
 
   systemd.user.services.hermes-agent.Service = adminAgentService;
   systemd.user.services.hermes-backend.Service = adminAgentService;
