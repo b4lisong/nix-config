@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  pkgs-unstable,
   myvars,
   ...
 }: {
@@ -38,6 +39,11 @@
 
       # Codex CLI from the host overlay
       codex
+
+      # Antigravity CLI (agy), source pinned in agy.json by update-oci-tools.yml
+      (pkgs-unstable.antigravity-cli.overrideAttrs (old: {
+        passthru = old.passthru // {sources = lib.importJSON ./agy.json;};
+      }))
     ];
 
     sessionVariables = {
@@ -45,34 +51,36 @@
     };
   };
 
-  programs.ssh.settings.${myvars.hosts.nas.hostname} = {
-    ControlMaster = "auto";
-    ControlPath = "/run/user/%i/ssh-%C";
-    ControlPersist = "10m";
-  };
-
-  # Cloud server specific shell configuration
-  programs.zsh = {
-    shellAliases = {
-      # Network utilities
-      myip = "curl -s ifconfig.me";
-      localip = "ip route get 1 | head -1 | cut -d' ' -f7";
+  programs = {
+    ssh.settings.${myvars.hosts.nas.hostname} = {
+      ControlMaster = "auto";
+      ControlPath = "/run/user/%i/ssh-%C";
+      ControlPersist = "10m";
     };
-  };
 
-  # Starship prompt customization for cloud server
-  programs.starship = {
-    settings = {
-      # Show memory usage for cloud server monitoring
-      memory_usage = {
-        disabled = false;
-        threshold = 70;
-        format = "[$symbol$ram]($style) ";
-        symbol = "RAM ";
+    # Cloud server specific shell configuration
+    zsh = {
+      shellAliases = {
+        # Network utilities
+        myip = "curl -s ifconfig.me";
+        localip = "ip route get 1 | head -1 | cut -d' ' -f7";
       };
+    };
 
-      # Always show hostname for cloud server identification
-      hostname.disabled = false;
+    # Starship prompt customization for cloud server
+    starship = {
+      settings = {
+        # Show memory usage for cloud server monitoring
+        memory_usage = {
+          disabled = false;
+          threshold = 70;
+          format = "[$symbol$ram]($style) ";
+          symbol = "RAM ";
+        };
+
+        # Always show hostname for cloud server identification
+        hostname.disabled = false;
+      };
     };
   };
 
