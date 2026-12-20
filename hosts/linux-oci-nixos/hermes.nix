@@ -107,40 +107,53 @@
 
   hermesSettings = config.services.hermes-agent.settings;
 
-  # The "hermes-yolo" named profile (formerly "smart"). Its config.yaml marks
-  # the profile's identity, and the .managed marker stops the app from writing
-  # to it. The Webapp serves it alongside the default profile, and its auth
-  # falls back to the default profile's login. It shares the default's model,
-  # external-login policy and GPT-Live billing guards (the guards and the
-  # conduit_push plugin come from hermes-conduit.nix). By the operator's
-  # policy, its approvals start from the default's but turn command approval
-  # off (the string "off"; JSON keeps it from becoming a YAML boolean) and
-  # empty the deny list, so the default profile's deny globs do not apply here.
-  # protected_instruction_files keeps a human approval on file-tool edits to
-  # agent instruction files, with OPERATING.md added to them; it does not cover
-  # writes made through the shell. Commands run on the local backend with a
-  # 600-second timeout. Its plugin list also differs: it enables only
-  # conduit_push and operating-policy. Its skills come from the shared skills
-  # directory (see sharedSkillsDir below).
-  hermesYoloProfile = {
-    inherit (hermesSettings) model;
-    agent.reasoning_effort = hermesSettings.agent.reasoning_effort;
-    auth.adopt_external_logins = hermesSettings.auth.adopt_external_logins;
+  # Agent settings only. Keep gateway, dashboard and Webapp in the service.
+  sharedSettings = {
+    # ChatGPT subscription through the Codex OAuth client.
+    model = {
+      provider = "openai-codex";
+      default = "gpt-6.3-astra-900k";
+    };
+    agent.reasoning_effort = "medium";
+
+    # The Codex CLI runs alongside Hermes with its own login. Both rotate
+    # single-use refresh tokens, so borrowing ~/.codex/auth.json would let
+    # either program log the other out.
+    auth.adopt_external_logins = false;
+
+    terminal = {
+      backend = "local";
+      timeout = 600;
+    };
+
+    # The activation merge replaces lists rather than appending to them, so
+    # this restates the plugins already enabled on the host.
+    plugins.enabled = [
+      "google"
+      "hermes-mobile-app-connector"
+      "qqbot"
+      "weixin"
+      "conduit_push"
+      "operating-policy"
+    ];
+    # Hermes #137475: the Codex search-only marker displaces keyless extraction.
+    plugins.disabled = ["web-openai-native"];
+
+    # Protect instruction edits through file tools, not shell writes.
+    security.protected_instruction_files = true;
+    security.protected_instruction_extra_patterns = ["OPERATING.md"];
+  };
+
+  # Keep the default approval policy except for these two explicit overrides.
+  # JSON preserves "off" as a string. Auth still falls back to the root login.
+  hermesYoloProfile = lib.recursiveUpdate sharedSettings {
     approvals =
       hermesSettings.approvals
       // {
         mode = "off";
         deny = [];
       };
-    security = {
-      protected_instruction_files = true;
-      protected_instruction_extra_patterns = ["OPERATING.md"];
-    };
-    terminal = {
-      backend = "local";
-      timeout = 600;
-    };
-    plugins.enabled = ["conduit_push" "operating-policy"];
+    # These guards are contributed by hermes-conduit.nix, not sharedSettings.
     voice.gpt_live = {
       inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
     };
@@ -240,7 +253,7 @@ in {
 
     environmentFiles = ["${config.home.homeDirectory}/.config/hermes/secrets.env"];
 
-    settings = {
+    settings = lib.recursiveUpdate sharedSettings {
       dashboard = {
         # Trust only the reverse proxy (Caddy) for forwarded headers. Rootless
         # Docker containers reach the host from 10.0.0.163, not a bridge IP.
@@ -261,18 +274,6 @@ in {
       # literal placeholder for Hermes to resolve from the service environment.
       gateway.platforms.telegram.extra.allow_admin_from = ["\${HERMES_TELEGRAM_ADMIN_ID}"];
 
-      # ChatGPT subscription through the Codex OAuth client.
-      model = {
-        provider = "openai-codex";
-        default = "gpt-6.3-astra-900k";
-      };
-      agent.reasoning_effort = "medium";
-
-      # The Codex CLI runs alongside Hermes with its own login. Both rotate
-      # single-use refresh tokens, so borrowing ~/.codex/auth.json would let
-      # either program log the other out.
-      auth.adopt_external_logins = false;
-
       # Every flagged command waits for a yes/no in Telegram rather than an
       # auxiliary model's judgment, since this agent holds root on two hosts.
       # The deny globs block the coding agents' permission bypasses and force
@@ -286,22 +287,6 @@ in {
           "*git push*--force*"
         ];
       };
-
-      terminal.backend = "local";
-
-      # The activation merge replaces lists rather than appending to them, so
-      # this restates the plugins already enabled on the host.
-      plugins.enabled = [
-        "google"
-        "hermes-mobile-app-connector"
-        "qqbot"
-        "weixin"
-        "conduit_push"
-        "operating-policy"
-      ];
-
-      # File-tool edits to the operating policy need a human approval.
-      security.protected_instruction_extra_patterns = ["OPERATING.md"];
     };
   };
 
