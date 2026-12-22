@@ -123,7 +123,7 @@ def validate(document, label):
 
 
 def nix_eval(directory, family, function):
-    command = ["nix", "eval", "--no-write-lock-file", "--json"]
+    command = ["nix", "eval", "--no-write-lock-file", "--no-update-lock-file", "--json"]
     command += [f".#{family}", "--apply", function]
     try:
         # stderr is inherited so Nix diagnostics reach the caller.

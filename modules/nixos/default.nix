@@ -8,6 +8,7 @@ to all NixOS hosts, serving as the counterpart to `modules/darwin/default.nix`.
 It focuses on essential NixOS system services, security, and optimization.
 */
 {
+  config,
   lib,
   pkgs,
   myvars,
@@ -103,6 +104,18 @@ It focuses on essential NixOS system services, security, and optimization.
     # Disk optimization
     fstrim.enable = true;
   };
+
+  # While root's /var/lib/nixos-upgrade-hold exists, unattended upgrades neither run
+  # nor get scheduled, also after a reboot. The marker does not stop an upgrade that
+  # is already running, nor a manual nixos-rebuild. The release guard requires it on
+  # every host that tracks `deploy`; see docs/release-promotion.md.
+  systemd = let
+    ConditionPathExists = "!/var/lib/nixos-upgrade-hold";
+  in
+    lib.mkIf config.system.autoUpgrade.enable {
+      services.nixos-upgrade.unitConfig = {inherit ConditionPathExists;};
+      timers.nixos-upgrade.unitConfig = {inherit ConditionPathExists;};
+    };
 
   # Network configuration
   networking = {

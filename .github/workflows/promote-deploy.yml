@@ -1,21 +1,28 @@
 # Promotion gate for the deployment branch.
 #
-# oci-nixos and nas both run `nixos-rebuild switch --flake
-# github:b4lisong/nix-config/deploy#<host>` on their upgrade timers, so whatever sits
-# at the tip of `deploy` is what both servers activate. This workflow is the
-# only thing that writes to that branch: it revalidates every commit that
-# reaches `main` and fast-forwards `deploy` only if every deployed host's
-# closure still evaluates and builds.
+# Every managed host runs `nixos-rebuild switch --flake
+# github:b4lisong/nix-config/deploy#<host>` on its upgrade timer, so whatever sits
+# at the tip of `deploy` is what those servers activate. This workflow is the
+# only automation that writes to that branch.
+#
+# The guard job picks one of two routes. See docs/release-promotion.md.
+#
+#   routine  A push to `main`, or a dispatch without release inputs. Revalidates the
+#            commit and fast-forwards `deploy` only if every managed host's closure
+#            still evaluates and builds on the same NixOS release.
+#   release  A dispatch by the owner that names a validated candidate. After the
+#            owner approves it, `main` and `deploy` move to it together. Nothing is
+#            built or cached here; the evidence comes from validate-release.yml.
 #
 # The hosts share one branch so they always run the same revision. The cost is
-# that a commit breaking either host holds back both until it is fixed.
+# that a commit breaking any host holds back all until it is fixed.
 #
-# Each host is built on a runner of its own architecture: oci-nixos is
-# aarch64-linux and nas is x86_64-linux, and neither runner can build the
-# other's toplevel.
+# The build matrix is evaluated from the hosts' own system.autoUpgrade settings.
+# Each host is built on a runner of its own architecture, because no runner can
+# build another architecture's toplevel.
 #
-# The push below is a plain fast-forward, never a force push, so `deploy` can
-# only ever advance along `main`.
+# Every push is a plain fast-forward, never a force push, so `deploy` can only ever
+# advance along `main`.
 name: Promote to deploy
 
 on:
@@ -23,6 +30,37 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      policy_commit:
+        description: "Routine, owner only: full SHA of main, to accept its policy or host changes"
+        required: false
+        default: ""
+        type: string
+      retired_hosts:
+        description: "Routine, with policy_commit: exact names of the hosts that stop tracking deploy"
+        required: false
+        default: ""
+        type: string
+      release_run_id:
+        description: "Release: ID of the validated run of validate-release.yml"
+        required: false
+        default: ""
+        type: string
+      release_candidate:
+        description: "Release: full SHA of the validated candidate"
+        required: false
+        default: ""
+        type: string
+      release_branch:
+        description: "Release: branch whose tip is the candidate"
+        required: false
+        default: ""
+        type: string
+      release_acknowledgments:
+        description: "Release: HOST=held+drained for every managed host, separated by spaces"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -32,11 +70,82 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      actions: read # The release run, its evidence and the approval environment.
+    outputs:
+      mode: ${{ steps.start.outputs.mode }}
+      deploy: ${{ steps.start.outputs.deploy }}
+      digest: ${{ steps.start.outputs.digest }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          # All branches: the commits since deploy, and a release candidate.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the request
+        id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_COMMIT: ${{ inputs.policy_commit }}
+          RETIRED_HOSTS: ${{ inputs.retired_hosts }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          RELEASE_ACKNOWLEDGMENTS: ${{ inputs.release_acknowledgments }}
+        run: python3 -B trusted/scripts/release/promote.py start --git=trusted
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        with:
+          determinate: false
+          # The default would store the job token in nix.conf.
+          github-token: ""
+
+      # The steps below evaluate configurations, so they get no token.
+      - name: Compare with deploy
+        id: plan
+        if: steps.start.outputs.mode == 'routine'
+        env:
+          DEPLOY: ${{ steps.start.outputs.deploy }}
+          POLICY_COMMIT: ${{ inputs.policy_commit }}
+          RETIRED_HOSTS: ${{ inputs.retired_hosts }}
+        run: |
+          git -C trusted worktree add --detach "$RUNNER_TEMP/deployed" "$DEPLOY"
+          python3 -B trusted/scripts/release/promote.py plan \
+            --git=trusted --deployed="$RUNNER_TEMP/deployed" --deploy="$DEPLOY"
+
+      - name: Summarize the release for approval
+        if: steps.start.outputs.mode == 'release'
+        env:
+          EVIDENCE_DIGEST: ${{ steps.start.outputs.digest }}
+          EXPIRES: ${{ steps.start.outputs.expires }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          RELEASE_ACKNOWLEDGMENTS: ${{ inputs.release_acknowledgments }}
+        run: |
+          git -C trusted worktree add --detach "$RUNNER_TEMP/candidate" "$RELEASE_CANDIDATE"
+          python3 -B trusted/scripts/release/promote.py release-plan \
+            --git=trusted --candidate="$RUNNER_TEMP/candidate"
+
   check:
+    needs: guard
+    if: needs.guard.outputs.mode == 'routine'
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
@@ -47,20 +156,20 @@ jobs:
             extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimXuKWsyFQjy8Z8QK7k+j9YQjKtXHOM=
 
       - name: Check the flake
-        run: nix flake check --print-build-logs
+        run: nix flake check --no-update-lock-file --print-build-logs
 
   build:
+    needs: guard
+    if: needs.guard.outputs.mode == 'routine'
     strategy:
       matrix:
-        include:
-          - host: oci-nixos
-            runner: ubuntu-24.04-arm
-          - host: nas
-            runner: ubuntu-24.04
+        include: ${{ fromJSON(needs.guard.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
@@ -81,15 +190,23 @@ jobs:
         env:
           HOST: ${{ matrix.host }}
         run: |
-          system=$(nix build --print-build-logs --no-link --print-out-paths \
+          system=$(nix build --no-update-lock-file --print-build-logs --no-link --print-out-paths \
             ".#nixosConfigurations.${HOST}.config.system.build.toplevel")
           echo "system=$system" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke-test the OCI CLIs
-        if: matrix.host == 'oci-nixos'
+      - name: Smoke-test the CLIs
+        if: matrix.smoke
         env:
           SYSTEM: ${{ steps.build.outputs.system }}
         run: bash scripts/check-oci-tools.sh "$SYSTEM"
+
+      - name: Check for a release hold or moved branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY: ${{ needs.guard.outputs.deploy }}
+        run: |
+          python3 -B scripts/release/promote.py recheck \
+            --git=. --main="$GITHUB_SHA" --deploy="$DEPLOY"
 
       - name: Push the ${{ matrix.host }} runtime closure to Cachix
         env:
@@ -98,7 +215,8 @@ jobs:
         run: cachix push b4lisong "$SYSTEM"
 
   promote:
-    needs: [check, build]
+    needs: [guard, check, build]
+    if: needs.guard.outputs.mode == 'routine'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -108,6 +226,42 @@ jobs:
         with:
           # deploy is pushed from this checkout, so its history must be present.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Fast-forward deploy
-        run: git push origin "${GITHUB_SHA}:refs/heads/deploy"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY: ${{ needs.guard.outputs.deploy }}
+        run: |
+          python3 -B scripts/release/promote.py publish \
+            --git=. --main="$GITHUB_SHA" --deploy="$DEPLOY"
+
+  # Runs only trusted scripts of the base commit: no Nix and nothing of the candidate.
+  release:
+    needs: guard
+    if: needs.guard.outputs.mode == 'release'
+    # If this environment is missing, GitHub creates it unprotected. The script
+    # therefore also requires the recorded review.
+    environment: release-approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Move main and deploy to the approved candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_DIGEST: ${{ needs.guard.outputs.digest }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          RELEASE_ACKNOWLEDGMENTS: ${{ inputs.release_acknowledgments }}
+        run: python3 -B scripts/release/promote.py release --git=.

@@ -463,7 +463,11 @@ class PlanTests(TempCase):
         rows = validate.rows(manifest)
         self.assertEqual([i for i, r in rows.items() if "smoke" in r["checks"]], [BETA])
         check = next(c for c, _ in self.commands if "check" in c)
-        self.assertTrue({"--all-systems", "--no-write-lock-file"} <= set(check))
+        self.assertIn("--all-systems", check)
+        nix = [c for c, _ in self.commands if c[0] == "nix"]
+        self.assertEqual(len(nix), 3)  # The smoke capability of both sides and the check.
+        for command in nix:
+            self.assertTrue({"--no-write-lock-file", "--no-update-lock-file"} <= set(command))
         # Both inventories come from the trusted emitter, not the candidate's copy.
         emitters = {c[c.index("emit") - 1] for c, _ in self.commands if "emit" in c}
         self.assertEqual(emitters, {str(ROOT / "scripts/release/inventory.py")})
@@ -588,6 +592,20 @@ class BuildTests(TempCase):
         self.commands.clear()
         self.build(ALPHA)
         self.assertFalse(any("check-oci-tools" in words for words in self.words()))
+
+    def test_no_flake_command_may_change_the_lock_file(self):
+        for row_id, count in ((ALPHA, 4), (MAC, 3)):
+            with self.subTest(row_id=row_id):
+                self.commands.clear()
+                self.build(row_id)
+                # currentSystem reads no flake, and "nix --version" no lock file.
+                skipped = ("currentSystem", "--version")
+                nix = [w.split() for w in self.words() if w.startswith("nix ")]
+                nix = [w for w in nix if not any(word in " ".join(w) for word in skipped)]
+                self.assertEqual(len(nix), count)
+                for words in nix:
+                    flags = {"--no-write-lock-file", "--no-update-lock-file"}
+                    self.assertTrue(flags <= set(words), words)
 
     def test_darwin_builds_and_inspects_but_never_runs_activation(self):
         self.build(MAC)

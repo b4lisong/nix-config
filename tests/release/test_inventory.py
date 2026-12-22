@@ -82,8 +82,8 @@ class EmitTests(CliCase):
         def run(command, **kwargs):
             self.calls.append((command, kwargs))
             index = len(self.calls) - 1
-            family = command[4].removeprefix(".#")
-            source = self.names if command[6] == "builtins.attrNames" else self.metadata
+            family = command[-3].removeprefix(".#")
+            source = self.names if command[-1] == "builtins.attrNames" else self.metadata
             stdout = json.dumps(source[family]) if raw is None else raw
             return subprocess.CompletedProcess(command, int(index == fail_at), stdout)
 
@@ -107,18 +107,19 @@ class EmitTests(CliCase):
         self.assertEqual(len(self.calls), 4)
         for command, kwargs in self.calls:
             self.assertEqual(
-                command[:4], ["nix", "eval", "--no-write-lock-file", "--json"]
+                command[:-3],
+                ["nix", "eval", "--no-write-lock-file", "--no-update-lock-file", "--json"],
             )
             self.assertEqual(Path(kwargs["cwd"]), self.dir.resolve())
-        self.assertEqual({c[4] for c, _ in self.calls[:2]}, {f".#{NIXOS}", f".#{DARWIN}"})
-        self.assertTrue(all(c[6] == "builtins.attrNames" for c, _ in self.calls[:2]))
+        self.assertEqual({c[-3] for c, _ in self.calls[:2]}, {f".#{NIXOS}", f".#{DARWIN}"})
+        self.assertTrue(all(c[-1] == "builtins.attrNames" for c, _ in self.calls[:2]))
         for command, _ in self.calls[2:]:
-            self.assertIn("mapAttrs", command[6])
-            self.assertIn("pkgs.stdenv.hostPlatform.system", command[6])
+            self.assertIn("mapAttrs", command[-1])
+            self.assertIn("pkgs.stdenv.hostPlatform.system", command[-1])
             # Nix serialises any attrset containing outPath as a bare string.
-            self.assertNotIn("outPath =", command[6])
-            linux = command[4] == f".#{NIXOS}"
-            self.assertEqual("config.system.build.toplevel" in command[6], linux)
+            self.assertNotIn("outPath =", command[-1])
+            linux = command[-3] == f".#{NIXOS}"
+            self.assertEqual("config.system.build.toplevel" in command[-1], linux)
 
     def test_one_empty_family_ok(self):
         self.names[DARWIN], self.metadata[DARWIN] = [], {}

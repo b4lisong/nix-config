@@ -62,6 +62,8 @@ EVIDENCE = ("schema", "manifest", "runId", "runAttempt", "id", "runner", *OBSERV
 EVIDENCE += ("checks", "base", "capacity")
 # The evaluation cache would hide warnings when an attribute is evaluated twice.
 NIX = ("nix", "--option", "eval-cache", "false")
+# Fail on an incomplete lock file instead of resolving its inputs anew.
+LOCKED = ("--no-write-lock-file", "--no-update-lock-file")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Build logs are prefixed with "name> ", so this matches only Nix's own warnings.
 WARNING = re.compile(r"^(?:trace: )?(?:evaluation )?warning: .*", re.M)
@@ -354,7 +356,7 @@ def outcome(action, *arguments):
 
 def smoke_hosts(directory, names, log):
     """Return the hosts whose Home Manager users declare the Hermes user service."""
-    command = [*NIX, "eval", "--no-write-lock-file", "--json"]
+    command = [*NIX, "eval", *LOCKED, "--json"]
     command += [".#nixosConfigurations", "--apply", HERMES]
     found = parse_json(run(command, directory, log), "smoke capability")
     valid = isinstance(found, dict) and set(found) == set(names)
@@ -395,7 +397,7 @@ def plan(args):
         found = manifest["retry"]["runId"]
         require(found == retry, f"expected the evidence of run {retry}, found {found}")
 
-    command = [*NIX, "flake", "check", "--no-write-lock-file", "--all-systems", "--no-build"]
+    command = [*NIX, "flake", "check", *LOCKED, "--all-systems", "--no-build"]
     result = outcome(run, command, sides["candidate"], log)
     if result["error"]:
         base = outcome(run, command, sides["base"], log)["status"]
@@ -437,14 +439,13 @@ def perform(check, row, directory, log, observed):
         machine = platform.machine().replace("arm64", "aarch64")
         require(machine == system.split("-")[0], f"unexpected machine {machine!r}")
     elif check == "flake-check":
-        arguments = ("--no-write-lock-file", "--print-build-logs")
-        nix("flake", "check", *arguments, allowed=OMITTED)
+        nix("flake", "check", *LOCKED, "--print-build-logs", allowed=OMITTED)
     elif check == "identity":
-        expect("drvPath", nix("eval", "--no-write-lock-file", "--raw", f"{target}.drvPath"))
+        expect("drvPath", nix("eval", *LOCKED, "--raw", f"{target}.drvPath"))
     elif check == "dry-run":
-        nix("build", "--no-write-lock-file", "--no-link", "--dry-run", target)
+        nix("build", *LOCKED, "--no-link", "--dry-run", target)
     elif check == "build":
-        arguments = ("--no-write-lock-file", "--no-link", "--print-build-logs")
+        arguments = (*LOCKED, "--no-link", "--print-build-logs")
         expect("outPath", nix("build", *arguments, "--print-out-paths", target))
     elif check == "activation-script":
         # Never run it, nor "darwin-rebuild check": that needs root and executes this
