@@ -845,6 +845,8 @@ class PreflightTests(TempCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    INSTALLER = "DeterminateSystems/nix-installer-action@"
+
     def setUp(self):
         self.path = ROOT / validate.WORKFLOW
         self.text = self.path.read_text()
@@ -867,7 +869,18 @@ class WorkflowTests(unittest.TestCase):
                 existing |= set(re.findall(pattern, path.read_text()))
         pins = re.findall(pattern, self.text)
         self.assertEqual(len(pins), self.text.count("uses:"))
-        self.assertLessEqual(set(pins), existing)
+        # The installer has its own pin; see the next test.
+        others = {pin for pin in pins if not pin.startswith(self.INSTALLER)}
+        self.assertLessEqual(others, existing)
+
+    def test_nix_is_installed_without_settings_that_warn(self):
+        pin = f"{self.INSTALLER}c5a866b6ab867e88becbed4467b93592bce69f8a # v21"
+        installers = re.findall(rf"uses: ({re.escape(self.INSTALLER)}.*)", self.text)
+        self.assertEqual(installers, [pin, pin])
+        for setting in ("determinate: false", 'github-token: ""'):
+            self.assertEqual(self.text.count(setting), 2)
+        for word in ("extra-conf", "substituters", "nix-community"):
+            self.assertNotIn(word, self.text)
 
     def test_shell_never_interpolates_expressions(self):
         for block in re.findall(r"^( +)run: (.*(?:\n\1  .*)*)", self.text, re.M):

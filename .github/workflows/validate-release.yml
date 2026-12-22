@@ -66,15 +66,16 @@ jobs:
           path: candidate
           persist-credentials: false
 
+      # Nix warnings fail validation, so nix.conf must not cause any. v22 always writes
+      # build-provenance-tags, which upstream Nix does not know; v21 does not. Only
+      # the default upstream cache is used: the community cache was configured with a
+      # wrong key, and Nix warns about each substitute it ignores for that.
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
         with:
           determinate: false
           # The default would store the job token in nix.conf.
           github-token: ""
-          extra-conf: |
-            extra-substituters = https://nix-community.cachix.org
-            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimXuKWsyFQjy8Z8QK7k+j9YQjKtXHOM=
 
       - name: Plan the matrix
         id: plan
@@ -125,14 +126,12 @@ jobs:
           name: release-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/plan
 
+      # Pinned to v21 with only the default cache, for the reasons given in plan.
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
         with:
           determinate: false
           github-token: ""
-          extra-conf: |
-            extra-substituters = https://nix-community.cachix.org
-            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimXuKWsyFQjy8Z8QK7k+j9YQjKtXHOM=
 
       # No b4lisong cache: it could supply the closure this job has to build.
       - name: Check and build the host
