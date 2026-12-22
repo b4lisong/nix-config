@@ -2,7 +2,7 @@
 
 # b4lisong's nix-config
 
-This repository provides a flake based configuration for managing macOS and NixOS machines with [nix-darwin](https://github.com/nix-darwin/nix-darwin) and [home‑manager](https://github.com/nix-community/home-manager). Includes specialized support for Raspberry Pi and embedded development.
+This repository provides a flake based configuration for managing macOS and NixOS machines with [nix-darwin](https://github.com/nix-darwin/nix-darwin) and [home‑manager](https://github.com/nix-community/home-manager).
 
 Heavily inspired by:
 - [ryan4yin's nix-config](https://github.com/ryan4yin/nix-config)
@@ -54,7 +54,6 @@ Within `home/` there are reusable modules for the shell and editor as well as la
 
 Roles under `home/roles` group packages by purpose:
 * `roles/dev` – development tools (neovim, nodejs, claude-code)
-* `roles/embedded` – hardware development tools (serial communication, I2C utilities, embedded monitoring)
 * `roles/personal`, `roles/work`, `roles/security`, `roles/docker` – organized by use case
 
 ### Hosts

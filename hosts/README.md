@@ -314,21 +314,10 @@ their own SSH policy.
    }
    ```
 
-##### For ARM64 Linux Systems (like Raspberry Pi):
+##### For ARM64 Linux Systems:
 
-Follow the same steps as x86_64 Linux, but:
-- Create the outputs file in `outputs/aarch64-linux/src/{hostname}.nix`
-- For Raspberry Pi specifically, add specialized modules:
-  ```nix
-  nixos-modules = (map mylib.relativeToRoot [
-    "modules/base.nix"
-    "modules/nixos"
-    "modules/nixos/raspberry-pi.nix"  # Pi-specific hardware support
-    "hosts/linux-${name}"
-  ]) ++ [{
-    nixpkgs.hostPlatform = system;
-  }];
-  ```
+Follow the same steps as x86_64 Linux, but create the outputs file in
+`outputs/aarch64-linux/src/{hostname}.nix`.
 
 ### Step 3: Update Variables (if needed)
 
@@ -474,7 +463,7 @@ nix eval --expr 'builtins.currentSystem'
 # Architecture mapping:
 # aarch64-darwin → Apple Silicon Mac
 # x86_64-linux   → Intel/AMD Linux
-# aarch64-linux  → ARM64 Linux (Pi, etc.)
+# aarch64-linux  → ARM64 Linux
 ```
 
 ### Git Staging Reminder

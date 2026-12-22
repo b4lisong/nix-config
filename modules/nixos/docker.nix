@@ -6,8 +6,7 @@ This module provides Docker daemon configuration that works across all NixOS
 systems regardless of architecture (x86_64, aarch64, etc.). It focuses on
 providing a secure, well-configured Docker environment with sensible defaults.
 
-Platform-specific optimizations should be handled in platform-specific modules
-(e.g., raspberry-pi.nix for ARM/Pi optimizations).
+Platform-specific optimizations should be handled in platform-specific modules.
 
 Features provided:
 - Docker daemon with secure defaults

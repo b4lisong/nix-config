@@ -44,3 +44,9 @@ Full builds and activation remain unverified for this revision.
 | x1c4g | [hosts/linux-x1c4g](hosts/linux-x1c4g) | [outputs/x86_64-linux/src/x1c4g.nix](outputs/x86_64-linux/src/x1c4g.nix) |
 
 The former Raspberry Pi 4B setup guide is at [docs/notes.md](docs/notes.md).
+
+The shared files below were archived with these hosts. The same revision
+contains them at their original paths.
+
+- Raspberry Pi hardware module at [modules/nixos/raspberry-pi.nix](modules/nixos/raspberry-pi.nix).
+- Embedded development role at [home/roles/embedded](home/roles/embedded).

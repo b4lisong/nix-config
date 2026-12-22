@@ -36,7 +36,6 @@ User Configuration Layers (Home Manager):
    - work: Work-specific tools and compliance
    - security: Security and penetration testing tools
    - docker: Container and orchestration tools
-   - embedded: Embedded development tools
 
 6. Host Layer (hosts/<platform>-<name>/home.nix):
    - Host-specific user configuration
