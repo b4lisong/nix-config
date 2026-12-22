@@ -11,6 +11,10 @@ and built, except for the smoke test described in docs/release-validation.md. No
 publishes or activates anything, and "validated" covers CI builds only: every macOS host
 still needs an on-device check, which the report lists as pending.
 
+With --retry-run-id, hosts that passed in that earlier full run are reused and only the
+others are built. --previous names the directory with that run's plan/manifest.json and
+report/report.json; preflight adds source.json, GitHub's records of the run.
+
 Exit 0 means success, 1 blocked or invalid, 2 a usage error. preflight --refs and
 aggregate --github replace the GitHub API with a local file for offline use; an offline
 report is never "validated" and exits 3 when it is otherwise consistent.
@@ -49,9 +53,13 @@ RUNNERS = {
     "x86_64-linux": "ubuntu-24.04",
 }
 SHA = re.compile(r"[0-9a-f]{40}")
+RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
 IDENTITY = ("repository", "branch", "runId", "runAttempt", "deploy", "base", "candidate")
 SIDE = ("commit", "tree", "release", "lock")
+RETRY = ("runId", "runAttempt", "manifest", "report", "reused")
 OBSERVED = ("platform", "drvPath", "outPath")
+EVIDENCE = ("schema", "manifest", "runId", "runAttempt", "id", "runner", *OBSERVED)
+EVIDENCE += ("checks", "base", "capacity")
 # The evaluation cache would hide warnings when an attribute is evaluated twice.
 NIX = ("nix", "--option", "eval-cache", "false")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -180,10 +188,7 @@ def github_refs(repository):
     return {"branch": branch, "head": head, "deploy": deploy}
 
 
-def github_state(identity):
-    repository = identity["repository"]
-    attempt = f"repos/{repository}/actions/runs/{identity['runId']}"
-    attempt += f"/attempts/{identity['runAttempt']}"
+def github_jobs(attempt):
     for _ in range(6):  # Records can lag briefly behind the jobs themselves.
         page = api(f"{attempt}/jobs?per_page=100")
         jobs = page["jobs"]
@@ -191,10 +196,48 @@ def github_state(identity):
             break
         time.sleep(5)
     require(page["total_count"] == len(jobs), "job records do not fit in one page")
-    return {"run": api(attempt), "jobs": jobs, "refs": github_refs(repository)}
+    return jobs
+
+
+def github_source(repository, run_id):
+    """Return the records of a previous run's latest attempt, never an older one.
+
+    A rerun can start while the jobs are read, so the run is read again afterwards.
+    """
+    path = f"repos/{repository}/actions/runs/{run_id}"
+    first = api(path)
+    status, attempt = first["status"], first["run_attempt"]
+    require(status == "completed", f"the previous run is {status!r}, not completed")
+    jobs = github_jobs(f"{path}/attempts/{attempt}")
+    latest = api(path)
+    found = (latest["status"], latest["run_attempt"])
+    same = found == ("completed", attempt)
+    require(same, f"attempt {attempt} of the previous run was superseded: found {found}")
+    return {"run": latest, "jobs": jobs}
+
+
+def github_state(identity, retry=None):
+    repository = identity["repository"]
+    attempt = f"repos/{repository}/actions/runs/{identity['runId']}"
+    attempt += f"/attempts/{identity['runAttempt']}"
+    jobs = github_jobs(attempt)
+    state = {"run": api(attempt), "jobs": jobs}
+    if retry:
+        state["source"] = github_source(repository, retry)
+    # Last, so that a branch that moves during the slower reads above is noticed.
+    state["refs"] = github_refs(repository)
+    return state
+
+
+def retry_id(args):
+    """Return the run to retry, or None for the default full run."""
+    value = args.retry_run_id
+    require(not value or RUN_ID.fullmatch(value), f"not a run ID: {value!r}")
+    return int(value) if value else None
 
 
 def preflight(args):
+    retry = retry_id(args)
     for commit in (args.base, args.candidate):
         require(SHA.fullmatch(commit), f"not a full lowercase commit SHA: {commit!r}")
     refs = load_json(args.refs) if args.refs else github_refs(args.repository)
@@ -221,6 +264,16 @@ def preflight(args):
         "candidate": candidate,
     }
     check_identity(identity)
+    if retry:
+        source = refs["source"] if args.refs else github_source(args.repository, retry)
+        attempt = source["run"]["run_attempt"]
+        require(type(attempt) is int, f"run {retry}: invalid attempt {attempt!r}")
+        check_source({**identity, "runId": retry, "runAttempt": attempt}, source)
+        args.previous.mkdir(parents=True, exist_ok=True)
+        write_json(args.previous / "source.json", source)
+        if args.github_output:
+            with open(args.github_output, "a") as handle:
+                handle.write(f"retry_run_id={retry}\nretry_attempt={attempt}\n")
     write_json(args.output, identity)
     return 0
 
@@ -240,6 +293,12 @@ def rows(manifest, side="candidate"):
         runner = RUNNERS[host["platform"]]
         result[row_id] = {**host, "id": row_id, "runner": runner, "checks": checks}
     return result
+
+
+def targets(manifest):
+    """Return the rows this run must build itself: all but those a retry reuses."""
+    reused = manifest["retry"]["reused"] if "retry" in manifest else ()
+    return {row_id: r for row_id, r in rows(manifest).items() if row_id not in reused}
 
 
 def on_device(manifest):
@@ -262,6 +321,8 @@ def load_manifest(path, digest):
     require(actual == digest, f"manifest: expected digest {digest!r}, found {actual}")
     manifest = parse_json(data, "manifest")
     fields = ("schema", "createdAt", "identity", "inventories", "smoke")
+    if "retry" in manifest:  # Only the plan of a retry has this field.
+        fields += ("retry",)
     require_fields(manifest, fields, "manifest")
     require(manifest["schema"] == SCHEMA, "manifest: unsupported schema")
     check_identity(manifest["identity"])
@@ -273,6 +334,11 @@ def load_manifest(path, digest):
     require(base == candidate, "manifest: host inventories differ")
     unknown = set(manifest["smoke"]) - set(rows(manifest))
     require(not unknown, f"manifest: smoke tests for unknown rows {sorted(unknown)}")
+    if "retry" in manifest:
+        require_fields(manifest["retry"], RETRY, "manifest: retry")
+        reused = manifest["retry"]["reused"]
+        valid = reused and reused == sorted(set(reused)) and set(reused) < set(rows(manifest))
+        require(valid, f"manifest: invalid reused rows {reused!r}")
     return manifest
 
 
@@ -298,6 +364,7 @@ def smoke_hosts(directory, names, log):
 
 
 def plan(args):
+    retry = retry_id(args)
     identity = load_json(args.identity)
     check_identity(identity)
     output, log = args.output, args.output / "plan.log"
@@ -315,13 +382,6 @@ def plan(args):
     require(delta["equal"], f"host inventories differ: {json.dumps(delta)}")
     dropped = sorted(smoke["base"] - smoke["candidate"])
     require(not dropped, f"candidate dropped the smoke-tested service of {dropped}")
-
-    command = [*NIX, "flake", "check", "--no-write-lock-file", "--all-systems", "--no-build"]
-    result = outcome(run, command, sides["candidate"], log)
-    if result["error"]:
-        base = outcome(run, command, sides["base"], log)["status"]
-        raise InventoryError(f"all-systems check: {result['error']} (base: {base})")
-
     manifest = {
         "schema": SCHEMA,
         "createdAt": now(),
@@ -329,8 +389,20 @@ def plan(args):
         "inventories": inventories,
         "smoke": sorted(smoke["candidate"]),
     }
+    if retry:  # Before the slow check below, so that an unusable run fails early.
+        source = load_json(args.previous / "source.json")
+        manifest["retry"], _ = reuse(manifest, args.previous, source)
+        found = manifest["retry"]["runId"]
+        require(found == retry, f"expected the evidence of run {retry}, found {found}")
+
+    command = [*NIX, "flake", "check", "--no-write-lock-file", "--all-systems", "--no-build"]
+    result = outcome(run, command, sides["candidate"], log)
+    if result["error"]:
+        base = outcome(run, command, sides["base"], log)["status"]
+        raise InventoryError(f"all-systems check: {result['error']} (base: {base})")
+
     digest = write_json(output / "manifest.json", manifest)
-    required = rows(load_manifest(output / "manifest.json", digest))
+    required = targets(load_manifest(output / "manifest.json", digest))
     matrix = [{"id": row["id"], "runner": row["runner"]} for row in required.values()]
     print(json.dumps({"digest": digest, "matrix": matrix}, indent=2))
     if args.github_output:
@@ -401,7 +473,7 @@ def memory():
 
 def build(args):
     manifest = load_manifest(args.manifest, args.digest)
-    identity, row = manifest["identity"], rows(manifest).get(args.id)
+    identity, row = manifest["identity"], targets(manifest).get(args.id)
     require(row, f"unknown row {args.id!r}")
     require(args.runner == row["runner"], f"{args.id}: unexpected runner {args.runner!r}")
     sides = {"base": args.base.resolve(), "candidate": args.candidate.resolve()}
@@ -491,36 +563,30 @@ def row_problems(document, manifest, digest):
 
 
 def evidence_problems(manifest, digest, documents):
-    fields = ("schema", "manifest", "runId", "runAttempt", "id", "runner", *OBSERVED)
-    fields += ("checks", "base", "capacity")
     found, counts = [], collections.Counter()
     for document in documents:
         label = "evidence"
         try:
-            require_fields(document, fields, label)
+            require_fields(document, EVIDENCE, label)
             row_id = document["id"]
-            known = isinstance(row_id, str) and row_id in rows(manifest)
+            known = isinstance(row_id, str) and row_id in targets(manifest)
             require(known, f"unknown row {row_id!r}")
             label = row_id
             counts[row_id] += 1
             found += [f"{label}: {p}" for p in row_problems(document, manifest, digest)]
         except InventoryError as error:
             found.append(f"{label}: {error}")
-    for row_id in rows(manifest):
+    for row_id in targets(manifest):
         if counts[row_id] != 1:
             found.append(f"{row_id}: {counts[row_id]} evidence rows")
     return found
 
 
-def github_problems(manifest, github):
-    """Compare GitHub's own records with the manifest; these are the authority."""
-    identity, run_record = manifest["identity"], github["run"]
-    commit, run_id = identity["base"]["commit"], identity["runId"]
-    attempt, found = identity["runAttempt"], []
+def run_problems(identity, run_record):
     expected = {
-        "id": run_id,
-        "run_attempt": attempt,
-        "head_sha": commit,
+        "id": identity["runId"],
+        "run_attempt": identity["runAttempt"],
+        "head_sha": identity["base"]["commit"],
         "head_branch": identity["branch"],
         "event": "workflow_dispatch",
     }
@@ -529,31 +595,43 @@ def github_problems(manifest, github):
     actual["repository"] = run_record["repository"]["full_name"]
     expected.update(path=WORKFLOW, repository=identity["repository"])
     if actual != expected:
-        found.append(f"run record: expected {expected}, found {actual}")
+        return [f"run record: expected {expected}, found {actual}"]
+    return []
 
-    runners = {f"validate {row_id}": r["runner"] for row_id, r in rows(manifest).items()}
+
+def job_problems(identity, job, runner=None):
+    """Compare a job record with a successful job of the run; plan has no set runner."""
+    name = job["name"]
+    required = {
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": identity["base"]["commit"],
+        "run_id": identity["runId"],
+        "run_attempt": identity["runAttempt"],
+    }
+    wrong = {key: job[key] for key, value in required.items() if job[key] != value}
+    found = [f"job {name}: {wrong}"] if wrong else []
+    if runner and job["labels"] != [runner]:
+        found.append(f"job {name}: unexpected runner labels {job['labels']!r}")
+    return found
+
+
+def github_problems(manifest, github):
+    """Compare GitHub's own records with the manifest; these are the authority."""
+    identity = manifest["identity"]
+    commit, found = identity["base"]["commit"], run_problems(identity, github["run"])
+    runners = {f"validate {row_id}": r["runner"] for row_id, r in targets(manifest).items()}
     jobs = collections.Counter(job["name"] for job in github["jobs"])
     for name in ("plan", "aggregate", *runners):
         if jobs[name] != 1:
             found.append(f"job {name}: found {jobs[name]}")
     for name in sorted(set(jobs) - {"plan", "aggregate", *runners}):
         found.append(f"unexpected job {name!r}")
-    required = {
-        "status": "completed",
-        "conclusion": "success",
-        "head_sha": commit,
-        "run_id": run_id,
-        "run_attempt": attempt,
-    }
     for job in github["jobs"]:
         name = job["name"]
         if name != "plan" and name not in runners:
             continue  # aggregate is still running; anything else was reported above.
-        wrong = {key: job[key] for key, value in required.items() if job[key] != value}
-        if wrong:
-            found.append(f"job {name}: {wrong}")
-        if name in runners and job["labels"] != [runners[name]]:
-            found.append(f"job {name}: unexpected runner labels {job['labels']!r}")
+        found += job_problems(identity, job, runners.get(name))
 
     refs = {"branch": identity["branch"], "head": commit, "deploy": identity["deploy"]}
     for key, value in refs.items():
@@ -567,6 +645,86 @@ def problems(manifest, digest, documents, github):
     return found + github_problems(manifest, github)
 
 
+def check_source(identity, source):
+    """Require the completed, latest attempt of the run that identity describes."""
+    status = source["run"]["status"]
+    require(status == "completed", f"the previous run is {status!r}, not completed")
+    found = run_problems(identity, source["run"])
+    require(not found, f"previous {'; '.join(found)}")
+
+
+def select(manifest, previous, report, source):
+    """Return the evidence that a retry may reuse from one full run: {id: row}.
+
+    This only compares its arguments. manifest is the new plan, previous the manifest that
+    load_manifest matched to report["manifest"], and source GitHub's records of that run
+    ({"run", "jobs"}). A host whose job or row is missing or did not pass is left out, so it
+    is built again. Records that contradict each other reject the whole run.
+    """
+    full = "dispatch again without retry_run_id for a full run"
+    chained = "retry" in previous or "retry" in report
+    require(not chained, f"the previous run was itself a retry; name the full run or {full}")
+    identity, digest = previous["identity"], report["manifest"]
+    require(report["identity"] == identity, "the previous report does not match its plan")
+    status = report["status"]
+    require(status == "blocked", f"the previous run is {status!r}, not blocked; {full}")
+    changed = [
+        key
+        for key in IDENTITY
+        if key not in ("runId", "runAttempt") and identity[key] != manifest["identity"][key]
+    ]
+    # The required checks follow from these and from the base commit, which holds this file.
+    fields = ("schema", "inventories", "smoke")
+    changed += [key for key in fields if previous[key] != manifest[key]]
+    require(not changed, f"changed since the previous run: {', '.join(changed)}; {full}")
+    check_source(identity, source)
+
+    required, jobs = rows(previous), {job["name"]: job for job in source["jobs"]}
+    known = {"plan", "aggregate", *(f"validate {row_id}" for row_id in required)}
+    valid = len(jobs) == len(source["jobs"]) and {"plan", "aggregate"} <= set(jobs) <= known
+    require(valid, "the previous run has missing, duplicate or unexpected jobs")
+    found = job_problems(identity, jobs["plan"])
+    require(not found, f"previous {'; '.join(found)}; {full}")
+    # A blocked report always fails this job.
+    conclusion = jobs["aggregate"]["conclusion"]
+    require(conclusion == "failure", f"previous job aggregate: {conclusion!r}")
+
+    result, seen = {}, set()
+    for document in report["rows"]:
+        require_fields(document, EVIDENCE, "previous evidence")
+        row_id = document["id"]
+        valid = row_id in required and row_id not in seen
+        require(valid, f"previous evidence: duplicate or unknown row {row_id!r}")
+        seen.add(row_id)
+        job = jobs.get(f"validate {row_id}")
+        if job is None or job["conclusion"] != "success":
+            continue
+        found = job_problems(identity, job, required[row_id]["runner"])
+        found += row_problems(document, previous, digest)
+        require(not found, f"previous evidence of {row_id}: {'; '.join(found)}")
+        result[row_id] = document
+    require(result, f"no host passed in the previous run, so nothing to reuse; {full}")
+    missing = len(result) < len(required)
+    require(missing, f"every host passed in the previous run, so no host left; {full}")
+    return result
+
+
+def reuse(manifest, directory, source):
+    """Select from downloaded files; return the manifest's retry record and the rows."""
+    data = (directory / "report/report.json").read_bytes()
+    report = parse_json(data, "previous report")
+    previous = load_manifest(directory / "plan/manifest.json", report["manifest"])
+    selected = select(manifest, previous, report, source)
+    record = {
+        "runId": previous["identity"]["runId"],
+        "runAttempt": previous["identity"]["runAttempt"],
+        "manifest": report["manifest"],
+        "report": hashlib.sha256(data).hexdigest(),
+        "reused": sorted(selected),
+    }
+    return record, selected
+
+
 def summarize(report):
     identity = (report["identity"] or {}).items()
     lines = [f"## CI build validation: {report['status']}", ""]
@@ -576,6 +734,14 @@ def summarize(report):
             value = f"{value['commit']} ({value['release']})"
         lines.append(f"- {key}: `{value}`")
     lines += [f"- manifest: `{report['manifest']}`", ""]
+    if "retry" in report:
+        retry = report["retry"]
+        url = f"https://github.com/{report['identity']['repository']}/actions/runs/"
+        url += f"{retry['runId']}/attempts/{retry['runAttempt']}"
+        lines += ["### Targeted retry", ""]
+        lines.append(f"- assigned to this run: `{', '.join(retry['assigned'])}`")
+        lines.append(f"- reused from {url}: `{', '.join(retry['reused'])}`")
+        lines.append("")
     # Reasons can quote the candidate, so keep them inside inline code.
     for reason in report["reasons"]:
         lines.append(f"- `{' '.join(reason.split()).replace('`', chr(39))}`")
@@ -600,14 +766,19 @@ def aggregate(args):
     # The status covers CI builds only; onDevice is null until the manifest is verified.
     report.update(authorization="none", onDevice=None)
     try:
+        retry = retry_id(args)
         manifest = load_manifest(args.manifest, args.digest)
         identity = report["identity"] = manifest["identity"]
+        if "retry" in manifest:  # Recorded even when blocked: a retry is never a source.
+            report["retry"] = {**manifest["retry"], "assigned": sorted(targets(manifest))}
         expected = {
             "repository": args.repository,
             "runId": args.run_id,
             "runAttempt": args.run_attempt,
         }
         actual = {key: identity[key] for key in expected}
+        expected["retryRunId"] = retry
+        actual["retryRunId"] = manifest.get("retry", {}).get("runId")
         for side in ("base", "candidate"):
             expected[side] = getattr(args, side)
             actual[side] = identity[side]["commit"]
@@ -616,9 +787,19 @@ def aggregate(args):
         # Searched recursively because the artifact layout depends on their number.
         paths = sorted(args.evidence.rglob("row-*.json"))
         report["rows"] = [load_json(path) for path in paths]
-        github = load_json(args.github) if args.github else github_state(identity)
+        github = load_json(args.github) if args.github else github_state(identity, retry)
         report["jobs"] = {job["name"]: job["html_url"] for job in github["jobs"]}
         report["reasons"] = problems(manifest, args.digest, report["rows"], github)
+        if retry:
+            # Select again from fresh records and files instead of trusting the plan.
+            source = github["source"]
+            record, selected = reuse(manifest, args.previous, source)
+            matches = record == manifest["retry"]
+            require(matches, f"retry record: expected {record}, found {manifest['retry']}")
+            urls = {job["name"]: job["html_url"] for job in source["jobs"]}
+            # The rows keep the run, attempt and manifest digest that produced them.
+            report["retry"]["rows"] = list(selected.values())
+            report["retry"]["jobs"] = {i: urls[f"validate {i}"] for i in selected}
         if not report["reasons"]:
             report["status"] = "unverified" if args.github else "validated"
     except FAILURES as error:
@@ -640,6 +821,8 @@ def main(argv=None):
     def command(action, strings="", paths="", optional="", integers=""):
         sub = commands.add_parser(action.__name__)
         sub.set_defaults(action=action)
+        if "previous" in optional.split():
+            sub.add_argument("--retry-run-id", default="")
         for names, options in (
             (strings, {"required": True}),
             (paths, {"required": True, "type": Path}),
@@ -650,11 +833,12 @@ def main(argv=None):
                 sub.add_argument(f"--{name}", **options)
 
     numbers = "run-id run-attempt"
-    command(preflight, "repository ref base candidate", "git output", "refs", numbers)
-    command(plan, "", "identity base candidate output", "github-output")
+    strings, optional = "repository ref base candidate", "refs github-output previous"
+    command(preflight, strings, "git output", optional, numbers)
+    command(plan, "", "identity base candidate output", "github-output previous")
     command(build, "digest id runner", "manifest base candidate output")
-    strings = "repository base candidate digest"
-    command(aggregate, strings, "manifest evidence output", "github summary", numbers)
+    strings, optional = "repository base candidate digest", "github summary previous"
+    command(aggregate, strings, "manifest evidence output", optional, numbers)
     args = parser.parse_args(argv)
     try:
         return args.action(args)

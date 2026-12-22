@@ -781,7 +781,7 @@ class PreflightTests(TempCase):
         self.git("checkout", "-q", "main")
         return commit
 
-    def preflight(self, candidate, ref="refs/heads/main"):
+    def preflight(self, candidate, ref="refs/heads/main", retry=""):
         validate.write_json(self.dir / "refs.json", self.refs)
         output = self.dir / "identity.json"
         output.unlink(missing_ok=True)
@@ -796,8 +796,32 @@ class PreflightTests(TempCase):
             f"--git={self.repo}",
             f"--output={output}",
             f"--refs={self.dir / 'refs.json'}",
+            f"--retry-run-id={retry}",
+            f"--previous={self.dir / 'previous'}",
+            f"--github-output={self.dir / 'github-output'}",
         )
         return code, err, json.loads(output.read_text()) if output.exists() else None
+
+    def test_retry_names_the_latest_attempt_of_a_matching_run(self):
+        run = {**make_github(make_manifest())["run"], "id": 5, "head_sha": self.base}
+        self.refs["source"] = {"run": {**run, "status": "completed"}, "jobs": []}
+        self.assertEqual(self.preflight(self.base, retry="5")[:2], (0, ""))
+        outputs = (self.dir / "github-output").read_text()
+        self.assertEqual(outputs, "retry_run_id=5\nretry_attempt=2\n")
+        saved = json.loads((self.dir / "previous/source.json").read_text())
+        self.assertEqual(saved, self.refs["source"])
+        for change in ({"head_sha": self.old}, {"status": "queued"}, {"id": 6}):
+            with self.subTest(change=change):
+                self.refs["source"]["run"] = {**run, "status": "completed", **change}
+                self.assertEqual(self.preflight(self.base, retry="5")[0], 1)
+
+    def test_malformed_retry_run_id_is_rejected(self):
+        for value in ("x", "-5", "0", "5 ", "5\n", "5;id", "٥", "1" * 21):
+            with self.subTest(value=value):
+                code, err, identity = self.preflight(self.base, retry=value)
+                self.assertEqual((code, identity), (1, None))
+                self.assertIn("not a run ID", err)
+        self.assertFalse((self.dir / "github-output").exists())
 
     def test_base_itself_and_descendants_are_accepted(self):
         for candidate in (self.base, self.branch(self.base)):
