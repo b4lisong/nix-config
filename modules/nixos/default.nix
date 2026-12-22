@@ -79,12 +79,10 @@ It focuses on essential NixOS system services, security, and optimization.
     openssh.enable = lib.mkDefault true;
 
     # Log management
-    journald = {
-      extraConfig = ''
-        SystemMaxUse=1G
-        SystemMaxFiles=5
-        RuntimeMaxUse=100M
-      '';
+    journald.settings.Journal = {
+      SystemMaxUse = "1G";
+      SystemMaxFiles = 5;
+      RuntimeMaxUse = "100M";
     };
 
     # DNS resolution
