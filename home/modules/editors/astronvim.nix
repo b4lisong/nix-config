@@ -71,7 +71,7 @@ in {
   '';
 
   # Systemd user service for NixOS systems
-  systemd.user.services.astronvim-setup = lib.mkIf pkgs.stdenv.isLinux {
+  systemd.user.services.astronvim-setup = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     Unit = {
       Description = "AstroNvim Initial Setup";
       After = ["network-online.target"];

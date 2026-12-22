@@ -11,7 +11,7 @@ settings and keybindings on top of the cross-platform baseline.
   pkgs,
   ...
 }: {
-  config = lib.mkIf (pkgs.stdenv.isDarwin && config.programs.kitty.enable) {
+  config = lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && config.programs.kitty.enable) {
     programs.kitty = {
       # The app comes from the kitty Homebrew cask (modules/darwin/homebrew.nix),
       # which Spotlight and Raycast can index; Home Manager only writes the config.

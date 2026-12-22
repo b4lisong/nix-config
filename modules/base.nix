@@ -69,7 +69,7 @@ Defines the common system-level configuration shared by both NixOS and Darwin
   # Enable modern Nix features:
   # - nix-command: New CLI interface with better UX and features
   # - flakes: Reproducible and composable Nix packages and configurations
-  nix.settings.experimental-features = "nix-command flakes";
+  nix.settings.experimental-features = ["nix-command" "flakes"];
 
   # Enable unfree packages - handled by system builders
 }
