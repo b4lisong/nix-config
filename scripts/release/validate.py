@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""Validate a release candidate on native runners and reconcile the evidence.
+
+preflight  check the request against GitHub and Git; write identity.json
+plan       compare host inventories; write manifest.json and the build matrix
+build      check and build one host natively; write row-ID.json
+aggregate  reconcile the manifest, every row and GitHub's run records; write a report
+
+Run it from a trusted checkout of the base commit. The candidate is only read, evaluated
+and built, except for the smoke test described in docs/release-validation.md. Nothing here
+publishes or activates anything, and "validated" covers CI builds only: every macOS host
+still needs an on-device check, which the report lists as pending.
+
+Exit 0 means success, 1 blocked or invalid, 2 a usage error. preflight --refs and
+aggregate --github replace the GitHub API with a local file for offline use; an offline
+report is never "validated" and exits 3 when it is otherwise consistent.
+"""
+
+import argparse
+import collections
+import datetime
+import hashlib
+import http.client
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import inventory
+from inventory import InventoryError, parse_json, require, require_fields
+from prepare import read_pins
+
+SCHEMA = 1
+HERE = Path(__file__).resolve().parent
+WORKFLOW = ".github/workflows/validate-release.yml"
+API = "https://api.github.com"
+# The only runner labels that can enter the matrix.
+RUNNERS = {
+    "aarch64-darwin": "macos-15",
+    "aarch64-linux": "ubuntu-24.04-arm",
+    "x86_64-linux": "ubuntu-24.04",
+}
+SHA = re.compile(r"[0-9a-f]{40}")
+IDENTITY = ("repository", "branch", "runId", "runAttempt", "deploy", "base", "candidate")
+SIDE = ("commit", "tree", "release", "lock")
+OBSERVED = ("platform", "drvPath", "outPath")
+# The evaluation cache would hide warnings when an attribute is evaluated twice.
+NIX = ("nix", "--option", "eval-cache", "false")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Build logs are prefixed with "name> ", so this matches only Nix's own warnings.
+WARNING = re.compile(r"^(?:trace: )?(?:evaluation )?warning: .*", re.M)
+# Expected from a native flake check; plan covers the other systems.
+OMITTED = re.compile(
+    r"warning: The check omitted these incompatible systems: [a-z0-9_, -]+"
+)
+HERMES = """builtins.mapAttrs (_: host:
+  builtins.any (user: (user.systemd.user.services or {}) ? hermes-agent)
+  (builtins.attrValues (host.config.home-manager.users or {})))"""
+FAILURES = (InventoryError, OSError, LookupError, TypeError, ValueError)
+FAILURES += (http.client.HTTPException,)
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def load_json(path):
+    return parse_json(Path(path).read_bytes(), path)
+
+
+def write_json(path, value):
+    """Write value and return the SHA-256 digest of the file."""
+    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+    Path(path).write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def run(command, directory, log, allowed=None):
+    """Run a command and return its stdout; a Nix warning is a failure.
+
+    Output goes only to the log file, which stays on this machine: text from the candidate
+    could be sensitive, or be interpreted as workflow commands on the job's own stdout.
+    Errors therefore describe the failure without quoting the output.
+    """
+    private = ("ACTIONS_", "GH_", "GITHUB_", "RUNNER_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(private)}
+    label = f"{' '.join(command[:8])} in {directory}"
+    with open(log, "a+b") as handle:
+        handle.write(f"\n$ {label}\n".encode())
+        handle.flush()
+        start = handle.tell()
+        try:
+            result = subprocess.run(
+                command,
+                cwd=directory,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=handle,
+                check=False,
+            )
+        except OSError as error:
+            raise InventoryError(f"cannot run {label}: {error}") from error
+        handle.seek(start)
+        stderr = ANSI.sub("", handle.read().decode(errors="replace"))
+        handle.write(result.stdout)
+    require(result.returncode == 0, f"{label}: exit code {result.returncode}")
+    warnings = WARNING.findall(stderr)
+    if allowed:
+        warnings = [line for line in warnings if not allowed.fullmatch(line)]
+    require(not warnings, f"{label}: {len(warnings)} Nix warnings")
+    return result.stdout
+
+
+def git(directory, *arguments):
+    command = ["git", "-C", str(directory), *arguments]
+    result = subprocess.run(command, capture_output=True, check=False)
+    message = result.stderr.decode(errors="replace").strip()
+    require(result.returncode == 0, f"git {' '.join(arguments)} failed: {message}")
+    return result.stdout
+
+
+def describe(directory, revision):
+    """Describe a commit from Git objects, without evaluating anything."""
+
+    def resolve(spec):
+        return git(directory, "rev-parse", "--verify", spec).decode().strip()
+
+    commit = resolve(f"{revision}^{{commit}}")
+    return {
+        "commit": commit,
+        "tree": resolve(f"{commit}^{{tree}}"),
+        "release": read_pins(git(directory, "show", f"{commit}:flake.nix").decode())[0],
+        "lock": hashlib.sha256(git(directory, "show", f"{commit}:flake.lock")).hexdigest(),
+    }
+
+
+def check_checkout(directory, expected):
+    actual = describe(directory, "HEAD")
+    require(actual == expected, f"{directory}: expected {expected}, found {actual}")
+    changes = git(directory, "status", "--porcelain", "--untracked-files=all")
+    require(not changes, f"{directory}: checkout is not clean")
+
+
+def check_identity(identity):
+    require_fields(identity, IDENTITY, "identity")
+    commits = [identity["deploy"]]
+    for side in ("base", "candidate"):
+        require_fields(identity[side], SIDE, f"identity: {side}")
+        commits += [identity[side]["commit"], identity[side]["tree"]]
+    for commit in commits:
+        valid = isinstance(commit, str) and SHA.fullmatch(commit)
+        require(valid, f"identity: invalid commit or tree {commit!r}")
+
+
+def api(path):
+    request = urllib.request.Request(
+        f"{API}/{path}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "release-validate"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return parse_json(response.read(), path)
+
+
+def github_refs(repository):
+    branch = api(f"repos/{repository}")["default_branch"]
+    head, deploy = (
+        api(f"repos/{repository}/git/ref/heads/{name}")["object"]["sha"]
+        for name in (branch, "deploy")
+    )
+    return {"branch": branch, "head": head, "deploy": deploy}
+
+
+def github_state(identity):
+    repository = identity["repository"]
+    attempt = f"repos/{repository}/actions/runs/{identity['runId']}"
+    attempt += f"/attempts/{identity['runAttempt']}"
+    for _ in range(6):  # Records can lag briefly behind the jobs themselves.
+        page = api(f"{attempt}/jobs?per_page=100")
+        jobs = page["jobs"]
+        if all(j["status"] == "completed" for j in jobs if j["name"] != "aggregate"):
+            break
+        time.sleep(5)
+    require(page["total_count"] == len(jobs), "job records do not fit in one page")
+    return {"run": api(attempt), "jobs": jobs, "refs": github_refs(repository)}
+
+
+def preflight(args):
+    for commit in (args.base, args.candidate):
+        require(SHA.fullmatch(commit), f"not a full lowercase commit SHA: {commit!r}")
+    refs = load_json(args.refs) if args.refs else github_refs(args.repository)
+    require(args.ref == f"refs/heads/{refs['branch']}", "not on the default branch")
+    require(refs["head"] == args.base, f"{refs['branch']} moved to {refs['head']}")
+    base, candidate = describe(args.git, args.base), describe(args.git, args.candidate)
+    # GitHub also serves commits of forks by SHA, so require one of our own branches.
+    branches = git(
+        args.git,
+        "for-each-ref",
+        f"--contains={args.candidate}",
+        "refs/heads",
+        "refs/remotes/origin",
+    )
+    require(branches, f"{args.candidate}: not on a branch of this repository")
+    git(args.git, "merge-base", "--is-ancestor", args.base, args.candidate)
+    identity = {
+        "repository": args.repository,
+        "branch": refs["branch"],
+        "runId": args.run_id,
+        "runAttempt": args.run_attempt,
+        "deploy": refs["deploy"],
+        "base": base,
+        "candidate": candidate,
+    }
+    check_identity(identity)
+    write_json(args.output, identity)
+    return 0
+
+
+def rows(manifest, side="candidate"):
+    """Derive the required rows from a side's inventory: {id: row}."""
+    result = {}
+    for host in manifest["inventories"][side]["hosts"]:
+        row_id = f"{host['family']}.{host['name']}"
+        checks = ["platform", "flake-check", "identity"]
+        if host["family"] == "nixosConfigurations":
+            checks += ["dry-run", "build"]
+        else:
+            checks += ["build", "activation-script"]
+        if row_id in manifest["smoke"]:
+            checks.append("smoke")
+        runner = RUNNERS[host["platform"]]
+        result[row_id] = {**host, "id": row_id, "runner": runner, "checks": checks}
+    return result
+
+
+def on_device(manifest):
+    """List the checks that CI cannot run and that stay pending after any result."""
+    return [
+        {
+            "id": row_id,
+            "candidate": manifest["identity"]["candidate"]["commit"],
+            "command": f"sudo darwin-rebuild check --flake .#{row['name']}",
+            "status": "pending",
+        }
+        for row_id, row in rows(manifest).items()
+        if row["family"] == "darwinConfigurations"
+    ]
+
+
+def load_manifest(path, digest):
+    data = Path(path).read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    require(actual == digest, f"manifest: expected digest {digest!r}, found {actual}")
+    manifest = parse_json(data, "manifest")
+    fields = ("schema", "createdAt", "identity", "inventories", "smoke")
+    require_fields(manifest, fields, "manifest")
+    require(manifest["schema"] == SCHEMA, "manifest: unsupported schema")
+    check_identity(manifest["identity"])
+    inventories = manifest["inventories"]
+    require_fields(inventories, ("base", "candidate"), "manifest: inventories")
+    base, candidate = (
+        inventory.validate(inventories[side], side) for side in ("base", "candidate")
+    )
+    require(base == candidate, "manifest: host inventories differ")
+    unknown = set(manifest["smoke"]) - set(rows(manifest))
+    require(not unknown, f"manifest: smoke tests for unknown rows {sorted(unknown)}")
+    return manifest
+
+
+def outcome(action, *arguments):
+    start, error = time.monotonic(), None
+    try:
+        action(*arguments)
+    except FAILURES as failure:
+        error = f"{type(failure).__name__}: {failure}"
+    status = "passed" if error is None else "failed"
+    return {"status": status, "seconds": round(time.monotonic() - start), "error": error}
+
+
+def smoke_hosts(directory, names, log):
+    """Return the hosts whose Home Manager users declare the Hermes user service."""
+    command = [*NIX, "eval", "--no-write-lock-file", "--json"]
+    command += [".#nixosConfigurations", "--apply", HERMES]
+    found = parse_json(run(command, directory, log), "smoke capability")
+    valid = isinstance(found, dict) and set(found) == set(names)
+    valid = valid and all(type(value) is bool for value in found.values())
+    require(valid, f"{directory}: invalid smoke capabilities")
+    return {f"nixosConfigurations.{name}" for name, value in found.items() if value}
+
+
+def plan(args):
+    identity = load_json(args.identity)
+    check_identity(identity)
+    output, log = args.output, args.output / "plan.log"
+    output.mkdir(parents=True)
+    sides = {"base": args.base.resolve(), "candidate": args.candidate.resolve()}
+    inventories, smoke = {}, {}
+    for side, directory in sides.items():
+        check_checkout(directory, identity[side])
+        command = [sys.executable, "-B", str(HERE / "inventory.py"), "emit", str(directory)]
+        (output / f"{side}.json").write_bytes(run(command, directory, log))
+        inventories[side] = load_json(output / f"{side}.json")
+        names = inventories[side]["enumerated"]["nixosConfigurations"]
+        smoke[side] = smoke_hosts(directory, names, log)
+    delta = inventory.compare(output / "base.json", output / "candidate.json")
+    require(delta["equal"], f"host inventories differ: {json.dumps(delta)}")
+    dropped = sorted(smoke["base"] - smoke["candidate"])
+    require(not dropped, f"candidate dropped the smoke-tested service of {dropped}")
+
+    command = [*NIX, "flake", "check", "--no-write-lock-file", "--all-systems", "--no-build"]
+    result = outcome(run, command, sides["candidate"], log)
+    if result["error"]:
+        base = outcome(run, command, sides["base"], log)["status"]
+        raise InventoryError(f"all-systems check: {result['error']} (base: {base})")
+
+    manifest = {
+        "schema": SCHEMA,
+        "createdAt": now(),
+        "identity": identity,
+        "inventories": inventories,
+        "smoke": sorted(smoke["candidate"]),
+    }
+    digest = write_json(output / "manifest.json", manifest)
+    required = rows(load_manifest(output / "manifest.json", digest))
+    matrix = [{"id": row["id"], "runner": row["runner"]} for row in required.values()]
+    print(json.dumps({"digest": digest, "matrix": matrix}, indent=2))
+    if args.github_output:
+        with open(args.github_output, "a") as handle:
+            handle.write(f"digest={digest}\nmatrix={json.dumps(matrix)}\n")
+    return 0
+
+
+def is_executable(path):
+    """Tell from metadata alone whether path is an executable regular file."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and mode & 0o111 != 0
+
+
+def perform(check, row, directory, log, observed):
+    """Run one check, recording what this machine observed rather than the plan."""
+    target = f".#{row['selector']}"
+
+    def nix(*arguments, allowed=None):
+        return run([*NIX, *arguments], directory, log, allowed).decode().strip()
+
+    def expect(key, value):
+        observed[key] = value
+        require(value == row[key], f"{key}: expected {row[key]!r}, found {value!r}")
+
+    if check == "platform":
+        system = nix("eval", "--raw", "--impure", "--expr", "builtins.currentSystem")
+        expect("platform", system)
+        machine = platform.machine().replace("arm64", "aarch64")
+        require(machine == system.split("-")[0], f"unexpected machine {machine!r}")
+    elif check == "flake-check":
+        arguments = ("--no-write-lock-file", "--print-build-logs")
+        nix("flake", "check", *arguments, allowed=OMITTED)
+    elif check == "identity":
+        expect("drvPath", nix("eval", "--no-write-lock-file", "--raw", f"{target}.drvPath"))
+    elif check == "dry-run":
+        nix("build", "--no-write-lock-file", "--no-link", "--dry-run", target)
+    elif check == "build":
+        arguments = ("--no-write-lock-file", "--no-link", "--print-build-logs")
+        expect("outPath", nix("build", *arguments, "--print-out-paths", target))
+    elif check == "activation-script":
+        # Never run it, nor "darwin-rebuild check": that needs root and executes this
+        # script, which expects the host's real user. See on_device().
+        require(observed["outPath"] == row["outPath"], "no verified build to inspect")
+        script = f"{row['outPath']}/activate"
+        require(is_executable(script), f"{script}: not an executable file")
+    elif check == "smoke":
+        require(observed["outPath"] == row["outPath"], "no verified build to test")
+        script = HERE.parent / "check-oci-tools.sh"
+        run(["bash", str(script), row["outPath"]], HERE.parent.parent, log)
+    else:
+        raise InventoryError(f"unknown check {check!r}")
+
+
+def free_space():
+    return shutil.disk_usage("/nix" if os.path.isdir("/nix") else "/").free
+
+
+def memory():
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (OSError, ValueError):
+        return None
+
+
+def build(args):
+    manifest = load_manifest(args.manifest, args.digest)
+    identity, row = manifest["identity"], rows(manifest).get(args.id)
+    require(row, f"unknown row {args.id!r}")
+    require(args.runner == row["runner"], f"{args.id}: unexpected runner {args.runner!r}")
+    sides = {"base": args.base.resolve(), "candidate": args.candidate.resolve()}
+    for side, directory in sides.items():
+        check_checkout(directory, identity[side])
+    args.output.mkdir(parents=True, exist_ok=True)
+
+    observed = dict.fromkeys(OBSERVED)
+    free, start = free_space(), time.monotonic()
+    capacity = {"cpus": os.cpu_count(), "memory": memory(), "freeBefore": free}
+    capacity["freeLowest"] = free
+    document = {
+        "schema": SCHEMA,
+        "manifest": args.digest,
+        "runId": identity["runId"],
+        "runAttempt": identity["runAttempt"],
+        "id": row["id"],
+        "runner": args.runner,
+        "checks": {},
+        "base": {},
+        "capacity": capacity,
+    }
+
+    def save():
+        capacity["freeAfter"] = free_space()
+        capacity["seconds"] = round(time.monotonic() - start)
+        document.update(observed)
+        write_json(args.output / f"row-{row['id']}.json", document)
+
+    def watch():
+        while not finished.wait(5):
+            capacity["freeLowest"] = min(capacity["freeLowest"], free_space())
+
+    finished = threading.Event()
+    threading.Thread(target=watch, daemon=True).start()
+    log = args.output / "candidate.log"
+    # Saved after every check, so a timeout still leaves evidence of how far it got.
+    save()
+    for check in row["checks"]:
+        result = outcome(perform, check, row, sides["candidate"], log, observed)
+        document["checks"][check] = result
+        print(f"{check}: {result['status']} in {result['seconds']}s", flush=True)
+        save()
+    finished.set()
+    failed = {name for name, r in document["checks"].items() if r["status"] != "passed"}
+    needs_build = failed & {"activation-script", "smoke"}
+    replay = failed | ({"build"} if needs_build else set())
+    if identity["base"]["commit"] == identity["candidate"]["commit"]:
+        replay = set()
+    base_row, base_observed = rows(manifest, "base")[row["id"]], dict.fromkeys(OBSERVED)
+    for check in (name for name in row["checks"] if name in replay):
+        arguments = (check, base_row, sides["base"], args.output / "base.log")
+        result = outcome(perform, *arguments, base_observed)
+        document["base"][check] = result["status"]
+        print(f"{check} on the base: {result['status']}", flush=True)
+        save()
+    capacity["nix"] = run(["nix", "--version"], sides["base"], log).decode().strip()
+    save()
+    return 1 if failed else 0
+
+
+def row_problems(document, manifest, digest):
+    """Return the problems of one evidence row that belongs to the manifest."""
+    row = rows(manifest)[document["id"]]
+    expected = {"schema": SCHEMA, "manifest": digest}
+    expected.update({key: manifest["identity"][key] for key in ("runId", "runAttempt")})
+    expected.update({key: row[key] for key in ("runner", *OBSERVED)})
+    found = [
+        f"{key} does not match"
+        for key, value in expected.items()
+        if type(document[key]) is not type(value) or document[key] != value
+    ]
+    checks, base = document["checks"], document["base"]
+    require(isinstance(checks, dict) and isinstance(base, dict), "malformed checks")
+    if set(checks) != set(row["checks"]):
+        found.append("checks do not match the required checks")
+    for name, result in checks.items():
+        require_fields(result, ("status", "seconds", "error"), name)
+        if result["status"] != "passed":
+            replayed = base.get(name, "not replayed")
+            found.append(f"{name} is {result['status']!r} (base: {replayed!r})")
+        elif result["error"] is not None:
+            found.append(f"{name} passed with an error")
+        if type(result["seconds"]) is not int or result["seconds"] < 0:
+            found.append(f"{name} has an invalid duration")
+    return found
+
+
+def evidence_problems(manifest, digest, documents):
+    fields = ("schema", "manifest", "runId", "runAttempt", "id", "runner", *OBSERVED)
+    fields += ("checks", "base", "capacity")
+    found, counts = [], collections.Counter()
+    for document in documents:
+        label = "evidence"
+        try:
+            require_fields(document, fields, label)
+            row_id = document["id"]
+            known = isinstance(row_id, str) and row_id in rows(manifest)
+            require(known, f"unknown row {row_id!r}")
+            label = row_id
+            counts[row_id] += 1
+            found += [f"{label}: {p}" for p in row_problems(document, manifest, digest)]
+        except InventoryError as error:
+            found.append(f"{label}: {error}")
+    for row_id in rows(manifest):
+        if counts[row_id] != 1:
+            found.append(f"{row_id}: {counts[row_id]} evidence rows")
+    return found
+
+
+def github_problems(manifest, github):
+    """Compare GitHub's own records with the manifest; these are the authority."""
+    identity, run_record = manifest["identity"], github["run"]
+    commit, run_id = identity["base"]["commit"], identity["runId"]
+    attempt, found = identity["runAttempt"], []
+    expected = {
+        "id": run_id,
+        "run_attempt": attempt,
+        "head_sha": commit,
+        "head_branch": identity["branch"],
+        "event": "workflow_dispatch",
+    }
+    actual = {key: run_record[key] for key in expected}
+    actual["path"] = run_record["path"].split("@")[0]
+    actual["repository"] = run_record["repository"]["full_name"]
+    expected.update(path=WORKFLOW, repository=identity["repository"])
+    if actual != expected:
+        found.append(f"run record: expected {expected}, found {actual}")
+
+    runners = {f"validate {row_id}": r["runner"] for row_id, r in rows(manifest).items()}
+    jobs = collections.Counter(job["name"] for job in github["jobs"])
+    for name in ("plan", "aggregate", *runners):
+        if jobs[name] != 1:
+            found.append(f"job {name}: found {jobs[name]}")
+    for name in sorted(set(jobs) - {"plan", "aggregate", *runners}):
+        found.append(f"unexpected job {name!r}")
+    required = {
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": commit,
+        "run_id": run_id,
+        "run_attempt": attempt,
+    }
+    for job in github["jobs"]:
+        name = job["name"]
+        if name != "plan" and name not in runners:
+            continue  # aggregate is still running; anything else was reported above.
+        wrong = {key: job[key] for key, value in required.items() if job[key] != value}
+        if wrong:
+            found.append(f"job {name}: {wrong}")
+        if name in runners and job["labels"] != [runners[name]]:
+            found.append(f"job {name}: unexpected runner labels {job['labels']!r}")
+
+    refs = {"branch": identity["branch"], "head": commit, "deploy": identity["deploy"]}
+    for key, value in refs.items():
+        if github["refs"][key] != value:
+            found.append(f"{key} moved from {value} to {github['refs'][key]}")
+    return found
+
+
+def problems(manifest, digest, documents, github):
+    found = evidence_problems(manifest, digest, documents)
+    return found + github_problems(manifest, github)
+
+
+def summarize(report):
+    identity = (report["identity"] or {}).items()
+    lines = [f"## CI build validation: {report['status']}", ""]
+    lines += ["This authorizes no publication, activation or rollout.", ""]
+    for key, value in identity:
+        if isinstance(value, dict):
+            value = f"{value['commit']} ({value['release']})"
+        lines.append(f"- {key}: `{value}`")
+    lines += [f"- manifest: `{report['manifest']}`", ""]
+    # Reasons can quote the candidate, so keep them inside inline code.
+    for reason in report["reasons"]:
+        lines.append(f"- `{' '.join(reason.split()).replace('`', chr(39))}`")
+    pending = report["onDevice"]
+    if pending is None:
+        lines += ["", "### On-device checks: unknown", ""]
+        lines.append("The manifest could not be verified, so no hosts can be listed.")
+    elif pending:
+        lines += ["", "### On-device checks: pending", ""]
+        lines += ["CI did not run these. Each must run on its own host.", ""]
+        for item in pending:
+            line = f"- `{item['id']}`: `{item['command']}` at `{item['candidate']}`"
+            lines.append(line)
+    else:
+        lines += ["", "### On-device checks: none required"]
+    return "\n".join(lines) + "\n"
+
+
+def aggregate(args):
+    report = {"schema": SCHEMA, "status": "blocked", "manifest": args.digest}
+    report.update(identity=None, rows=[], jobs={}, reasons=[])
+    # The status covers CI builds only; onDevice is null until the manifest is verified.
+    report.update(authorization="none", onDevice=None)
+    try:
+        manifest = load_manifest(args.manifest, args.digest)
+        identity = report["identity"] = manifest["identity"]
+        expected = {
+            "repository": args.repository,
+            "runId": args.run_id,
+            "runAttempt": args.run_attempt,
+        }
+        actual = {key: identity[key] for key in expected}
+        for side in ("base", "candidate"):
+            expected[side] = getattr(args, side)
+            actual[side] = identity[side]["commit"]
+        require(actual == expected, f"expected run {expected}, manifest has {actual}")
+        report["onDevice"] = on_device(manifest)
+        # Searched recursively because the artifact layout depends on their number.
+        paths = sorted(args.evidence.rglob("row-*.json"))
+        report["rows"] = [load_json(path) for path in paths]
+        github = load_json(args.github) if args.github else github_state(identity)
+        report["jobs"] = {job["name"]: job["html_url"] for job in github["jobs"]}
+        report["reasons"] = problems(manifest, args.digest, report["rows"], github)
+        if not report["reasons"]:
+            report["status"] = "unverified" if args.github else "validated"
+    except FAILURES as error:
+        report["reasons"].append(f"{type(error).__name__}: {error}")
+    report["finishedAt"] = now()
+    digest = write_json(args.output, report)
+    if args.summary:
+        with open(args.summary, "a") as handle:
+            handle.write(summarize(report))
+    print(json.dumps({"status": report["status"], "reportDigest": digest}))
+    print(f"{len(report['reasons'])} blocking reasons; see the report", file=sys.stderr)
+    return {"validated": 0, "blocked": 1, "unverified": 3}[report["status"]]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Validate a release candidate.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(action, strings="", paths="", optional="", integers=""):
+        sub = commands.add_parser(action.__name__)
+        sub.set_defaults(action=action)
+        for names, options in (
+            (strings, {"required": True}),
+            (paths, {"required": True, "type": Path}),
+            (integers, {"required": True, "type": int}),
+            (optional, {"type": Path}),
+        ):
+            for name in names.split():
+                sub.add_argument(f"--{name}", **options)
+
+    numbers = "run-id run-attempt"
+    command(preflight, "repository ref base candidate", "git output", "refs", numbers)
+    command(plan, "", "identity base candidate output", "github-output")
+    command(build, "digest id runner", "manifest base candidate output")
+    strings = "repository base candidate digest"
+    command(aggregate, strings, "manifest evidence output", "github summary", numbers)
+    args = parser.parse_args(argv)
+    try:
+        return args.action(args)
+    except FAILURES as error:
+        # One line without "::" or "##[", so that it cannot form a workflow command.
+        message = " ".join(f"{type(error).__name__}: {error}".split())
+        message = re.sub(r":(?=:)", ": ", message).replace("##[", "## [")
+        print(f"error: {message}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
