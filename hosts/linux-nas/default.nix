@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  pkgs-unstable,
   myvars,
   ...
 }: {
@@ -8,6 +9,14 @@
     ./hardware-configuration.nix
   ];
   # NOTE: other imports are now handled by the outputs system
+
+  # libvirtd pulls in cloud-hypervisor via virtchd (GHSA-v7p5-939x-236r).
+  # Remove this overlay once stable ships a patched version.
+  nixpkgs.overlays = [
+    (_final: _prev: {
+      inherit (pkgs-unstable) cloud-hypervisor;
+    })
+  ];
 
   # Boot configuration for ZFS root with legacy GRUB
   boot = {
