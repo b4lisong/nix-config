@@ -71,12 +71,11 @@ Hosts include:
 * `darwin-m5mba` (aarch64-darwin) – Personal MacBook Air 15" (M5), replacing a2251
 
 **Linux (NixOS):**
-* `linux-rpi4b` (aarch64-linux) – Raspberry Pi 4B with embedded development environment
-* `linux-x1c4g` (x86_64-linux) – ThinkPad X1 Carbon 4th Gen development machine
-* `linux-nixvm` (aarch64-linux) – NixOS VM for testing and development
+* `linux-nas` (x86_64-linux) – NAS server
+* `linux-oci-nixos` (aarch64-linux) – Oracle Cloud Infrastructure ARM64 instance
 
 See the [host management guide](hosts/README.md) for adding and retiring hosts.
-The [archive](archive/README.md) contains retired Mac configurations.
+The [archive](archive/README.md) contains retired macOS and NixOS configurations.
 
 ## Variables
 
@@ -106,30 +105,14 @@ sudo darwin-rebuild switch --flake .#m5mba
 
 **NixOS (Linux):**
 ```bash
-sudo nixos-rebuild switch --flake .#rpi4b
-sudo nixos-rebuild switch --flake .#x1c4g
-sudo nixos-rebuild switch --flake .#nixvm
+sudo nixos-rebuild switch --flake .#nas
+sudo nixos-rebuild switch --flake .#oci-nixos
 ```
 
 **List Available Hosts:**
 ```bash
 nix eval .#darwinConfigurations --apply 'builtins.attrNames'  # macOS hosts
 nix eval .#nixosConfigurations --apply 'builtins.attrNames'   # Linux hosts
-```
-
-#### Raspberry Pi Setup
-For initial deployment to a Raspberry Pi 4B:
-
-```bash
-# Build SD card image (cross-compile from macOS)
-nix build .#nixosConfigurations.rpi4b.config.system.build.sdImage
-
-# Flash image to SD card and boot Pi
-# SSH to Pi (ensure SSH key is configured in hosts/linux-rpi4b/default.nix)
-ssh pi@rpi4b.local
-
-# On Pi: Deploy configuration
-sudo nixos-rebuild switch --flake github:b4lisong/nix-config#linux-rpi4b
 ```
 
 ### Development Workflow

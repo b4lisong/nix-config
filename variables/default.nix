@@ -46,58 +46,16 @@
       description = "Personal MacBook Air 15\" (M5)";
     };
 
-    rpi4b = {
-      hostname = "rpi4b";
-      system = "aarch64-linux";
-      description = "Raspberry Pi 4B";
-    };
-
-    rpiz2w = {
-      hostname = "rpiz2w";
-      system = "aarch64-linux";
-      description = "Raspberry Pi Zero 2 W";
-    };
-
-    x1c4g = {
-      hostname = "x1c4g";
-      system = "x86_64-linux";
-      description = "X1 Carbon 4G";
-    };
-
-    nixvm = {
-      hostname = "nixvm";
-      system = "aarch64-linux";
-      description = "NixOS VM (Personal)";
-    };
-
     nas = {
       hostname = "nas";
       system = "x86_64-linux";
       description = "NAS Server";
     };
 
-    "k3s-c-vm" = {
-      hostname = "k3s-c-vm";
-      system = "x86_64-linux";
-      description = "k3s Server";
-    };
-
-    docker = {
-      hostname = "docker";
-      system = "x86_64-linux";
-      description = "Docker Host VM";
-    };
-
     oci-nixos = {
       hostname = "oci-nixos";
       system = "aarch64-linux";
       description = "Oracle Cloud Infrastructure ARM64 Instance";
-    };
-
-    "game-server" = {
-      hostname = "game-server";
-      system = "x86_64-linux";
-      description = "Game Server VM (Hyper-V)";
     };
   };
 

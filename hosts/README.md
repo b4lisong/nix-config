@@ -24,19 +24,17 @@ outputs/                           # Auto-discovery system
 │       └── m5mba.nix             # Auto-discovered hosts
 ├── aarch64-linux/                 # ARM64 Linux
 │   └── src/
-│       ├── rpi4b.nix             # Auto-discovered hosts
-│       └── nixvm.nix
+│       └── oci-nixos.nix         # Auto-discovered hosts
 └── x86_64-linux/                  # x86_64 Linux
     └── src/
-        └── x1c4g.nix             # Auto-discovered hosts
+        └── nas.nix               # Auto-discovered hosts
 
 hosts/                             # Host configurations
 ├── darwin-m5mba/                 # macOS host configs
-├── linux-rpi4b/                  # Linux host configs
+├── linux-nas/                    # Linux host configs
 │   ├── default.nix               # System configuration
 │   └── home.nix                  # Home Manager configuration
-├── linux-x1c4g/
-└── linux-nixvm/
+└── linux-oci-nixos/
 ```
 
 ### How Auto-Discovery Works

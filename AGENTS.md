@@ -14,7 +14,14 @@ flake.nix
   -> hosts/<platform>-<name>/home.nix -> home/profiles + home/roles
 ```
 
-Each active host is registered by a file in `outputs/<arch>/src/`. That file sets the configuration name (the `.#<name>` flake target, e.g. `m5mba`, `nas`) and lists the host's system and Home Manager modules. Host directories are prefixed by platform: `hosts/darwin-<name>/`, `hosts/linux-<name>/`. See [Retiring a host](hosts/README.md#retiring-a-host) for the archive procedure.
+Each active host is registered by a file in `outputs/<arch>/src/`. That file sets the configuration name (the `.#<name>` flake target) and lists the host's system and Home Manager modules. Host directories are prefixed by platform: `hosts/darwin-<name>/`, `hosts/linux-<name>/`. See [Retiring a host](hosts/README.md#retiring-a-host) for the archive procedure.
+
+Discover current targets from the flake rather than maintaining a host list here:
+
+```bash
+nix eval .#nixosConfigurations --apply builtins.attrNames
+nix eval .#darwinConfigurations --apply builtins.attrNames
+```
 
 | Layer    | Location                                | Purpose                                            |
 |----------|-----------------------------------------|----------------------------------------------------|
@@ -22,7 +29,7 @@ Each active host is registered by a file in `outputs/<arch>/src/`. That file set
 | Platform | `modules/darwin/`, `modules/nixos/`     | Platform-specific system configuration             |
 | Host     | `hosts/<platform>-<name>/default.nix`   | Machine-specific system configuration              |
 | Profile  | `home/profiles/`                        | User environments (base, tui, gui, darwin)         |
-| Role     | `home/roles/`                           | Purpose-based packages (dev, docker, embedded, personal, security, work) |
+| Role     | `home/roles/`                           | Packages grouped by purpose                        |
 | Host HM  | `hosts/<platform>-<name>/home.nix`      | Selects profiles and roles; host-specific user overrides |
 
 User, git, and host metadata live in `variables/default.nix` (available as `myvars` via `specialArgs`). Use those values instead of hardcoding usernames, home directories, or hostnames.
@@ -115,7 +122,7 @@ Formatting and linting (`alejandra`, `statix`, `deadnix`) run as pre-commit hook
 
 ## Committing
 
-Commit and push directly to `main` unless asked to use a branch. No CI runs on pull requests; `promote-deploy.yml` validates each push to `main` before advancing the `deploy` branch that `oci-nixos` and `nas` pull, so a broken push blocks deployment to both hosts until fixed.
+Commit and push directly to `main` unless asked to use a branch. No CI runs on pull requests. `.github/workflows/promote-deploy.yml` defines the build matrix and validates each push to `main` before advancing `deploy`. A failed check blocks upgrades for hosts that track `deploy`.
 
 ## Rebuilding
 
