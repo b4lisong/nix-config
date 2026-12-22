@@ -1,0 +1,214 @@
+# Manual pilot: build a release candidate for every host on native runners.
+#
+# Read-only. It never publishes, writes a cache, activates a system or uses
+# repository secrets, and a green run authorizes nothing. It covers CI builds only;
+# macOS hosts still need the on-device check that the report lists as pending. See
+# docs/release-validation.md.
+#
+# Only JSON is uploaded. Raw logs can hold sensitive text and stay on the runner.
+#
+# Every script comes from the `trusted` checkout, which is the dispatched commit
+# of the default branch. The `candidate` checkout is data to evaluate and build.
+# The API token is passed only to steps that do not evaluate the candidate.
+name: Validate release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full SHA of a commit on a branch here; the tip of main or a descendant
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    # Checked before any checkout; preflight checks it again.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # The same platform as the flake check in promote-deploy.yml.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.plan.outputs.digest }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          # All branches, to prove where the candidate comes from.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          python3 -B trusted/scripts/release/validate.py preflight \
+            --repository="$GITHUB_REPOSITORY" --ref="$GITHUB_REF" \
+            --base="$GITHUB_SHA" --candidate="$CANDIDATE" \
+            --run-id="$GITHUB_RUN_ID" --run-attempt="$GITHUB_RUN_ATTEMPT" \
+            --git=trusted --output="$RUNNER_TEMP/identity.json"
+
+      - name: Check out the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate }}
+          path: candidate
+          persist-credentials: false
+
+      # Nix warnings fail validation, so nix.conf must not cause any. v22 always writes
+      # build-provenance-tags, which upstream Nix does not know; v21 does not. Only
+      # the default upstream cache is used: the community cache was configured with a
+      # wrong key, and Nix warns about each substitute it ignores for that.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          # The default would store the job token in nix.conf.
+          github-token: ""
+
+      - name: Plan the matrix
+        id: plan
+        run: |
+          python3 -B trusted/scripts/release/validate.py plan \
+            --identity="$RUNNER_TEMP/identity.json" \
+            --base=trusted --candidate=candidate \
+            --output="$RUNNER_TEMP/plan" --github-output="$GITHUB_OUTPUT"
+
+      - name: Upload the plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  validate:
+    # aggregate looks jobs up by this exact name.
+    name: validate ${{ matrix.id }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+
+      # Pinned to v21 with only the default cache, for the reasons given in plan.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          github-token: ""
+
+      # No b4lisong cache: it could supply the closure this job has to build.
+      - name: Check and build the host
+        # Leaves time to upload the evidence before the job times out.
+        timeout-minutes: 80
+        env:
+          DIGEST: ${{ needs.plan.outputs.digest }}
+          ROW: ${{ matrix.id }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          python3 -B trusted/scripts/release/validate.py build \
+            --manifest="$RUNNER_TEMP/plan/manifest.json" --digest="$DIGEST" \
+            --id="$ROW" --runner="$RUNNER_LABEL" \
+            --base=trusted --candidate=candidate --output="$RUNNER_TEMP/row"
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-row-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+          path: ${{ runner.temp }}/row/row-*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    name: aggregate
+    needs: [plan, validate]
+    # On the default branch, failed, cancelled and skipped jobs must end in a blocked
+    # report. On any other branch nothing runs and there is no report.
+    if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # A missing artifact is reported by the aggregator, not here.
+      - name: Download the plan
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+
+      - name: Download the evidence
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-row-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rows
+
+      - name: Reconcile the evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+          DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          python3 -B trusted/scripts/release/validate.py aggregate \
+            --repository="$GITHUB_REPOSITORY" \
+            --base="$GITHUB_SHA" --candidate="$CANDIDATE" \
+            --run-id="$GITHUB_RUN_ID" --run-attempt="$GITHUB_RUN_ATTEMPT" \
+            --manifest="$RUNNER_TEMP/plan/manifest.json" --digest="$DIGEST" \
+            --evidence="$RUNNER_TEMP/rows" --output="$RUNNER_TEMP/report.json" \
+            --summary="$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: error
+          retention-days: 30
