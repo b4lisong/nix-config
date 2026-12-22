@@ -74,13 +74,13 @@ This architecture provides:
 
   # Declare external dependencies needed by this flake
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin"; # stable pkgs
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11"; # stable pkgs
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable"; # bleeding-edge pkgs
     # Track the matching release branch, not master: nix-darwin asserts that its
     # release equals the Nixpkgs release, and master follows nixpkgs-unstable.
-    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs"; # nix-darwin nixpkgs version = nixpkgs version
-    home-manager.url = "github:nix-community/home-manager/release-26.05";
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     home-manager.inputs.nixpkgs.follows = "nixpkgs"; # home-manager nixpkgs version = nixpkgs version
 
     # Haumea for automatic module discovery
