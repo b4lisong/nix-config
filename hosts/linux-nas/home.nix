@@ -11,6 +11,9 @@
 
     # TUI profile for terminal interface
     ../../home/profiles/tui
+
+    # Docker role for container management
+    ../../home/roles/docker
   ];
 
   # Home Manager configuration

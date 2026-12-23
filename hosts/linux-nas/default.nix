@@ -7,6 +7,8 @@
 }: {
   imports = [
     ./hardware-configuration.nix
+    # Docker support (rootless only; the rootful daemon stays disabled)
+    ../../modules/nixos/docker.nix
   ];
   # NOTE: other imports are now handled by the outputs system
 
@@ -70,6 +72,9 @@
     "net.ipv4.tcp_rmem" = "4096 65536 16777216";
     "net.ipv4.tcp_wmem" = "4096 65536 16777216";
     "net.ipv4.tcp_congestion_control" = lib.mkDefault "cubic";
+
+    # Allow rootless Docker to bind to privileged ports (80, 443, etc.)
+    "net.ipv4.ip_unprivileged_port_start" = 80;
   };
 
   # NOTE: nixpkgs.hostPlatform and allowUnfree are set by the outputs system
@@ -169,6 +174,16 @@
 
   # Virtualization configuration
   virtualisation = {
+    # Rootless Docker, run as a user service. setSocketVariable points
+    # DOCKER_HOST at the socket in the user's runtime directory.
+    docker.rootless = {
+      enable = true;
+      setSocketVariable = true;
+      daemon.settings = {
+        dns = ["1.1.1.1" "8.8.8.8"];
+      };
+    };
+
     # Incus virtualization
     incus = {
       enable = true;
@@ -242,6 +257,11 @@
   '';
 
   systemd = {
+    # Preserve real client IPs on published ports, matching oci-nixos. The
+    # default "builtin" port driver rewrites the source address to the network
+    # gateway; slirp4netns keeps it, at lower throughput.
+    user.services.docker.environment.DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER = "slirp4netns";
+
     services = {
       # Set permissions on NAS storage datasets after mount
       nas-storage-permissions = {
@@ -410,6 +430,10 @@
 
       # Allow setting passwords manually after first boot
       hashedPassword = null;
+
+      # Keep the user systemd manager running without a login session, so
+      # rootless Docker starts at boot and containers survive logout.
+      linger = true;
     };
   };
 
