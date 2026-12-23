@@ -1,0 +1,200 @@
+# Advisory builds of the hosts that do not upgrade from deploy, such as Macs and manually
+# managed Linux hosts.
+#
+# It starts after validate-release.yml has completed, as a run of its own. So a slow, queued,
+# cancelled or failed build here can neither delay nor change the verdict that a release
+# needs. Read-only like that workflow; see docs/release-validation.md.
+#
+# A workflow_run event can carry data from an untrusted run. Here only the ID of the source
+# run is used, after `if` has admitted nothing but a dispatch on the default branch of this
+# repository. The trusted scripts of this commit then verify that run, its plan and every
+# commit through the API. No job has both the API token and the candidate.
+name: Advisory host builds
+
+on:
+  workflow_run:
+    workflows: [Validate release candidate]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a completed full run of Validate release candidate, based on the tip of main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Only runs for the same source wait for each other.
+concurrency:
+  group: advise-release-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: prepare
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # The records and artifacts of the source run.
+    outputs:
+      digest: ${{ steps.prepare.outputs.digest }}
+      candidate: ${{ steps.prepare.outputs.candidate }}
+      matrix: ${{ steps.prepare.outputs.matrix }}
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          # All branches, to prove where the candidate comes from.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Fails if main moved since the source run: its base must be this commit.
+      - name: Verify the source run
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          python3 -B trusted/scripts/release/advisory.py prepare \
+            --repository="$GITHUB_REPOSITORY" --source="$SOURCE" \
+            --base="$GITHUB_SHA" --git=trusted \
+            --output="$RUNNER_TEMP/plan" --github-output="$GITHUB_OUTPUT"
+
+      # Passed on as an artifact of this run, so that the builds need no token.
+      - name: Upload the verified plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisory-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
+  advise:
+    # report looks jobs up by this exact name.
+    name: advise ${{ matrix.id }}
+    needs: prepare
+    # GitHub rejects an empty matrix, which is normal here.
+    if: needs.prepare.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Download the verified plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: advisory-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+
+      # Pinned to v21 with only the default cache, for the reasons in validate-release.yml.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          github-token: ""
+
+      - name: Check and build the host
+        # Leaves time to upload the evidence before the job times out.
+        timeout-minutes: 80
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          ROW: ${{ matrix.id }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          python3 -B trusted/scripts/release/validate.py build --scope=advisory \
+            --manifest="$RUNNER_TEMP/plan/manifest.json" --digest="$DIGEST" \
+            --id="$ROW" --runner="$RUNNER_LABEL" \
+            --base=trusted --candidate=candidate --output="$RUNNER_TEMP/row"
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisory-row-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+          path: ${{ runner.temp }}/row/row-*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  report:
+    name: report
+    needs: [prepare, advise]
+    # Failed and cancelled builds are reported too. prepare is skipped only for a source
+    # that its condition refused.
+    if: always() && needs.prepare.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # A missing artifact is reported by the script, not here.
+      - name: Download the verified plan
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: advisory-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+
+      - name: Download the evidence
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: advisory-row-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rows
+
+      - name: Report every advisory host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: |
+          python3 -B trusted/scripts/release/advisory.py report \
+            --repository="$GITHUB_REPOSITORY" --source="$SOURCE" --base="$GITHUB_SHA" \
+            --run-id="$GITHUB_RUN_ID" --run-attempt="$GITHUB_RUN_ATTEMPT" \
+            --manifest="$RUNNER_TEMP/plan/manifest.json" --digest="$DIGEST" \
+            --evidence="$RUNNER_TEMP/rows" --output="$RUNNER_TEMP/report.json" \
+            --summary="$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisory-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: error
+          retention-days: 30

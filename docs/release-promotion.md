@@ -93,7 +93,9 @@ directly on B that moves only the release pins, plus any reviewed compatibility 
    branches are still at B. A run that passed its last check just before the hold can still
    write once.
 2. **Validate C** with [`validate-release.yml`](release-validation.md), on a branch whose tip
-   is C. Do the pending on-device checks yourself.
+   is C. It requires a native build of every managed host. Do not wait for the
+   [advisory builds](release-validation.md#advisory-builds) of the other hosts: they never block
+   a release, and their pending on-device checks matter only before activating those hosts.
 3. **Hold and drain every managed host**, on the host itself:
 
    ```bash
@@ -113,6 +115,10 @@ directly on B that moves only the release pins, plus any reviewed compatibility 
 5. **Approve** after comparing the run summary with your records: B, C, evidence digest, hosts
    and changed paths. Approve within 24 hours of the dispatch and of the evidence.
 
+The guard evaluates the managed hosts of B and C itself. They must be exactly the hosts that
+you acknowledged and that the validation run required. The release job compares the last two
+again, without running Nix.
+
 The release job then checks the run, the approval, C, the evidence and all four branches again
 and pushes `main` and `deploy` with one atomic fast-forward. If anything differs, start over
 with a new dispatch. A re-run is never accepted.
@@ -129,7 +135,9 @@ the owner; keep all holds and do not dispatch again.
 ## After publishing
 
 Keep the hold on every host. Upgrade one host at a time, under supervision and with working
-console access, using exactly C. Verify it before the next one. Then:
+console access, using exactly C. Verify it before the next one. A Mac or a manually managed
+Linux host first needs its own
+[on-device check](release-validation.md#pending-on-device-checks). Then:
 
 1. Delete the writer hold: `git push origin :refs/heads/release-hold`.
 2. Dispatch Promote to deploy without inputs. It revalidates C and fills the binary cache. No

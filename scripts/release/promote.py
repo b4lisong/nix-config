@@ -31,8 +31,8 @@ import tempfile
 from pathlib import Path
 
 import validate
-from inventory import FAMILIES, NAME, InventoryError, check_names, nix_eval
-from inventory import require, require_fields
+from deployment import MARKER, check_unchanged, evaluate, host_changes, managed
+from inventory import NAME, require
 from prepare import check_pin, load_lock, read_pins, without_pins
 from validate import RUN_ID, RUNNERS, SHA, api, git
 
@@ -41,8 +41,6 @@ ENVIRONMENT = "release-approval"
 # While this branch exists, no routine writer runs. A release needs it at the base commit.
 HOLD = "release-hold"
 UPDATE_BRANCH = "automated/update-nixpkgs"
-MARKER = "/var/lib/nixos-upgrade-hold"  # Also in modules/nixos/default.nix.
-CONDITION = f"!{MARKER}"
 ACKNOWLEDGED = "held+drained"
 LIFETIME = datetime.timedelta(hours=24)
 RELEASE_INPUTS = (
@@ -59,41 +57,9 @@ HERMES_URL = re.compile(
 )
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 FAILURES = (*validate.FAILURES, ImportError, subprocess.SubprocessError)
-# The settings that must exist. Nix reports all of them, and any others are compared too.
-UPGRADE = ("enable", "flake", "flags", "operation", "upgrade", "allowReboot", "channel")
-UPGRADE += ("dates", "fixedRandomDelay", "persistent", "randomizedDelaySec")
-UPGRADE += ("rebootWindow", "runGarbageCollection", "held")
 
 Source = collections.namedtuple("Source", "release text unpinned tree")
 Request = collections.namedtuple("Request", "run_id candidate branch hosts")
-
-
-def expression(system, smoke="false", upgrade="null"):
-    return f"""builtins.mapAttrs (_: host: let
-  cfg = host.config;
-  users = builtins.attrValues (cfg.home-manager.users or {{}});
-  held = unit: let
-    found = unit.unitConfig.ConditionPathExists or [];
-  in builtins.elem "{CONDITION}" (if builtins.isList found then found else [found]);
-in {{
-  platform = host.pkgs.stdenv.hostPlatform.system;
-  releases = [host.pkgs.lib.trivial.release cfg.{system}]
-    ++ map (user: user.home.version.release) users;
-  smoke = {smoke};
-  upgrade = {upgrade};
-}})"""
-
-
-EXPRESSIONS = {
-    "darwinConfigurations": expression("system.darwinRelease"),
-    "nixosConfigurations": expression(
-        "system.nixos.release",
-        f"(({validate.HERMES}) {{inherit host;}}).host",
-        """if cfg.system.autoUpgrade.enable then cfg.system.autoUpgrade // {
-    held = held cfg.systemd.services.nixos-upgrade && held cfg.systemd.timers.nixos-upgrade;
-  } else null""",
-    ),
-}
 
 
 def utcnow():
@@ -296,76 +262,6 @@ def history_changes(directory, deploy, release):
     return found
 
 
-# Evaluated hosts
-
-
-def evaluate(directory, release):
-    """Evaluate every host and require that its packages and modules are on release."""
-    hosts = {}
-    for family, (_, platforms) in FAMILIES.items():
-        found = nix_eval(directory, family, EXPRESSIONS[family])
-        require(isinstance(found, dict), f"{family}: expected an attribute set")
-        check_names(list(found), family)
-        for name, host in found.items():
-            label = f"{family}.{name}"
-            require_fields(host, ("platform", "releases", "smoke", "upgrade"), label)
-            require(host["platform"] in platforms, f"{label}: unsupported platform")
-            require(type(host["smoke"]) is bool, f"{label}: invalid smoke capability")
-            if (upgrade := host["upgrade"]) is not None:
-                require(isinstance(upgrade, dict), f"{label}: invalid autoUpgrade")
-                missing = sorted(set(UPGRADE) - set(upgrade))
-                require(not missing, f"{label}: autoUpgrade lacks {missing}")
-                require(upgrade["enable"] is True, f"{label}: autoUpgrade is not enabled")
-            releases = host["releases"]
-            valid = len(releases) >= 2 and set(releases) == {release}
-            require(valid, f"{label}: evaluated release {releases}, pinned {release}")
-            hosts[label] = host
-    return hosts
-
-
-def managed(hosts):
-    """Return the hosts that upgrade from this repository's deploy branch: {name: host}.
-
-    Any other upgrade source fails: such a host would silently drop out of the checks.
-    """
-    result = {}
-    for label, host in hosts.items():
-        if host["upgrade"] is not None:
-            name = label.split(".", 1)[1]
-            expected = f"github:{os.environ['GITHUB_REPOSITORY']}/deploy#{name}"
-            found = host["upgrade"]["flake"]
-            require(found == expected, f"{label}: upgrades from {found!r}, not {expected}")
-            result[name] = host
-    require(result, "no host upgrades from deploy")
-    return result
-
-
-def settings(host):
-    result = {key: value for key, value in host["upgrade"].items() if key != "held"}
-    # Nixpkgs may group the same arguments differently.
-    return {**result, "flags": " ".join(result["flags"]).split()}
-
-
-def host_changes(old, new):
-    found = [f"{name}: newly upgrades from deploy" for name in sorted(set(new) - set(old))]
-    for name in sorted(set(old) & set(new)):
-        before, after = old[name], new[name]
-        if before["platform"] != after["platform"]:
-            found.append(f"{name}: the platform changed")
-        was, now = settings(before), settings(after)
-        # Compare the names as well: null differs from a setting that does not exist.
-        both = set(was) & set(now)
-        changed = {*was} ^ {*now} | {key for key in both if was[key] != now[key]}
-        if changed:
-            listing = ", ".join(sorted(changed))
-            found.append(f"{name}: the autoUpgrade settings changed: {listing}")
-        if before["upgrade"]["held"] and not after["upgrade"]["held"]:
-            found.append(f"{name}: no longer honours {MARKER}")
-        if before["smoke"] and not after["smoke"]:
-            found.append(f"{name}: dropped the smoke-tested service")
-    return found
-
-
 # Requests
 
 
@@ -486,12 +382,17 @@ def check_candidate(directory, base, candidate):
 
 
 def verify_evidence(directory, request, base):
-    """Return the digest of the validated report; see scripts/release/evidence.py."""
+    """Return the digest of the validated report; see scripts/release/evidence.py.
+
+    The evidence must have required exactly the acknowledged hosts. release_plan in turn
+    requires that these are the managed hosts that it evaluates itself, so the job that
+    writes can repeat this comparison without running Nix.
+    """
     import evidence  # Only a release needs it.
 
     repository = os.environ["GITHUB_REPOSITORY"]
     identity = (request.run_id, base, request.candidate, base)
-    digest = evidence.verify(repository, *identity, directory)
+    digest = evidence.verify(repository, *identity, directory, request.hosts)
     valid = isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
     require(valid, "the evidence verifier returned no digest")
     return digest
@@ -553,8 +454,9 @@ def plan(args):
     reasons += history_changes(directory, args.deploy, old.release)
     paths = under(changed_paths(directory, args.deploy), POLICY)
     reasons += [f"{path} changed" for path in paths]
-    before = managed(evaluate(deployed, old.release))
-    after = managed(evaluate(directory, new.release))
+    repository = os.environ["GITHUB_REPOSITORY"]
+    before = managed(evaluate(deployed, old.release), repository)
+    after = managed(evaluate(directory, new.release), repository)
     lost = sorted(set(before) - set(after))
     retired = sorted(os.environ.get("RETIRED_HOSTS", "").split())
     require(retired == lost, f"hosts lost from deploy: {lost}, declared retired: {retired}")
@@ -607,12 +509,10 @@ def release_plan(args):
     request, base = required_request(), head(directory)
     check_head(candidate, request.candidate)
     old, new = check_candidate(directory, base, request.candidate)
-    before = managed(evaluate(directory, old.release))
-    after = managed(evaluate(candidate, new.release))
-    lost = sorted(set(before) - set(after))
-    require(not lost, f"the candidate loses {lost}")
-    changes = host_changes(before, after)
-    require(not changes, f"the candidate changes deployment: {'; '.join(changes)}")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    before = managed(evaluate(directory, old.release), repository)
+    after = managed(evaluate(candidate, new.release), repository)
+    check_unchanged(before, after)
     for side in (before, after):
         unheld = [name for name, host in side.items() if not host["upgrade"]["held"]]
         require(not unheld, f"{unheld}: upgrades do not honour {MARKER}")
@@ -620,7 +520,7 @@ def release_plan(args):
     valid = request.hosts == hosts
     require(valid, f"expected acknowledgments of {hosts}, found {request.hosts}")
 
-    runs = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs"
+    runs = f"https://github.com/{repository}/actions/runs"
     paths = changed_paths(directory, base, request.candidate)
     summarize(
         f"## Release transition {old.release} → {new.release}: approval required",

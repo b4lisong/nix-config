@@ -20,11 +20,12 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/release"))
+import deployment
 import promote
 import validate
 from inventory import InventoryError
 from test_prepare import FLAKE, NEW_REFS, NEW_REVS, OLD_REFS, OLD_REVS, make_lock
-from test_validate import TempCase
+from test_validate import TempCase, upgrade
 
 DIGEST = "d" * 64
 ACKS = "alpha=held+drained beta=held+drained"
@@ -36,27 +37,6 @@ def new_flake(text=FLAKE):
     for alias, ref in OLD_REFS.items():
         text = text.replace(f'/{ref}"', f'/{NEW_REFS[alias]}"')
     return text
-
-
-def upgrade(name, **changes):
-    flake = f"github:owner/repo/deploy#{name}"
-    result = {
-        "enable": True,
-        "flake": flake,
-        "flags": ["--refresh", f"--flake {flake}"],
-        "operation": "switch",
-        "upgrade": False,
-        "allowReboot": False,
-        "channel": None,
-        "dates": "daily",
-        "fixedRandomDelay": True,
-        "persistent": True,
-        "randomizedDelaySec": "45min",
-        "rebootWindow": None,
-        "runGarbageCollection": False,
-        "held": True,
-    }
-    return {**result, **changes}
 
 
 # Another value for every setting except enable and flake, which select the managed hosts.
@@ -188,7 +168,7 @@ class PromoteCase(TempCase):
         clean = {**dict.fromkeys(names, ""), **self.env}
         with (
             mock.patch.dict(os.environ, clean),
-            mock.patch.object(promote, "nix_eval", self.nix_eval),
+            mock.patch.object(deployment, "nix_eval", self.nix_eval),
             mock.patch.object(promote, "api", lambda path: self.api(path)),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
@@ -504,19 +484,39 @@ class PlanTests(PromoteCase):
         self.assert_blocked("merge-base", *args[:-1], other)
 
     def test_nix_expressions_read_the_real_options(self):
-        text = "\n".join(promote.EXPRESSIONS.values())
+        text = "\n".join(deployment.EXPRESSIONS.values())
         for option in (
             "system.nixos.release",
             "system.darwinRelease",
             "home.version.release",
             "trivial.release",
             "hermes-agent",
-            f'"{promote.CONDITION}"',
+            f'"{deployment.CONDITION}"',
             "if cfg.system.autoUpgrade.enable then cfg.system.autoUpgrade // {",
         ):
             self.assertIn(option, text)
         # A list of names here would silently omit any other setting.
         self.assertNotIn("inherit (cfg.system.autoUpgrade)", text)
+
+    def test_deployment_command_prints_every_evaluated_host(self):
+        for release, code in (("26.05", 0), ("26.11", 1)):
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(release=release),
+                mock.patch.object(deployment, "nix_eval", self.nix_eval),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                self.assertEqual(deployment.main([str(self.work), release]), code)
+            if code:
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("evaluated release", err.getvalue())
+            else:
+                hosts = json.loads(out.getvalue())
+                self.assertEqual(set(deployment.managed(hosts, "owner/repo")), {"alpha", "beta"})
+                self.assertIn(f"{NIXOS}.lab", hosts)
+                with self.assertRaisesRegex(InventoryError, "upgrades from"):
+                    deployment.managed(hosts, "fork/repo")
 
 
 class RepositoryTests(unittest.TestCase):
@@ -749,7 +749,7 @@ class ReleaseStartTests(ReleaseCase):
         expected = {"mode": "release", "main": self.old, "deploy": self.old, "digest": DIGEST}
         self.assertEqual(outputs, expected)
         call = ("owner/repo", 5, self.old, self.candidate, self.old, self.work)
-        self.assertEqual(self.verified, [call])
+        self.assertEqual(self.verified, [(*call, ["alpha", "beta"])])
 
     def test_partial_or_malformed_request_blocks(self):
         for change in (
@@ -938,6 +938,8 @@ class ReleaseTests(ReleaseCase):
     def test_moves_both_refs_to_the_exact_candidate(self):
         self.assertEqual(self.release()[:2], (0, ""))
         self.assertEqual(self.refs(), (self.candidate, self.candidate))
+        # Compared with the evidence here as well, without evaluating anything.
+        self.assertEqual([call[-1] for call in self.verified], [["alpha", "beta"]])
         self.assertEqual(self.remote(promote.HOLD), self.old)
         self.assertIn(self.candidate, self.summary.read_text())
         self.assert_unchanged("expected", (self.candidate, self.candidate))  # A replay.
@@ -1138,12 +1140,12 @@ class WorkflowTests(unittest.TestCase):
 
     def test_host_marker_is_the_one_the_guard_evaluates(self):
         module = (ROOT / "modules/nixos/default.nix").read_text()
-        self.assertEqual(module.count(f'"{promote.CONDITION}"'), 1)
+        self.assertEqual(module.count(f'"{deployment.CONDITION}"'), 1)
         self.assertIn("lib.mkIf config.system.autoUpgrade.enable", module)
         for unit in ("services", "timers"):
             self.assertRegex(module, rf"{unit}\.nixos-upgrade\.unitConfig")
         docs = (ROOT / "docs/release-promotion.md").read_text()
-        self.assertIn(promote.MARKER, docs)
+        self.assertIn(deployment.MARKER, docs)
 
 
 if __name__ == "__main__":

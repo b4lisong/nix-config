@@ -19,8 +19,9 @@ import zipfile
 import zlib
 from pathlib import Path
 
+import deployment
 import validate
-from inventory import parse_json, require, require_fields
+from inventory import NAME, parse_json, require, require_fields
 from prepare import MAX_BYTES
 
 BRANCH = "main"
@@ -73,13 +74,16 @@ def check_run_id(value):
     require(type(value) is int and value > 0, f"not a run ID: {value!r}")
 
 
-def check_request(repository, run_id, commits):
+def check_request(repository, run_id, commits, hosts):
     valid = isinstance(repository, str) and REPOSITORY.fullmatch(repository)
     require(valid, f"not a repository name: {repository!r}")
     check_run_id(run_id)
     for commit in commits:
         valid = isinstance(commit, str) and validate.SHA.fullmatch(commit)
         require(valid, f"not a full lowercase commit SHA: {commit!r}")
+    valid = isinstance(hosts, list) and hosts and hosts == sorted(set(hosts))
+    valid = valid and all(NAME.fullmatch(name) for name in hosts)
+    require(valid, f"not a sorted list of host names: {hosts!r}")
 
 
 def describe_sides(checkout, base, candidate):
@@ -197,6 +201,7 @@ def report_problems(report, manifest, jobs, retry):
         "schema": validate.SCHEMA,
         "status": "validated",
         "identity": manifest["identity"],
+        "scope": manifest["scope"],
         "jobs": {job["name"]: job["html_url"] for job in jobs},
         "reasons": [],
         "authorization": "none",
@@ -210,15 +215,22 @@ def report_problems(report, manifest, jobs, retry):
 
 
 def verify(
-    repository: str, run_id: int, base: str, candidate: str, deploy: str, checkout: Path
+    repository: str,
+    run_id: int,
+    base: str,
+    candidate: str,
+    deploy: str,
+    checkout: Path,
+    hosts: list[str],
 ) -> str:
     """Return the SHA-256 digest of the raw report of a run that validated candidate.
 
-    checkout is a trusted, full Git checkout at base in which candidate was fetched. Any
+    checkout is a trusted, full Git checkout at base in which candidate was fetched. hosts are
+    the sorted names of the managed hosts, which the run must have required exactly. Any
     missing, stale, ambiguous or contradictory evidence raises, as does a failed request:
     InventoryError or another of validate.FAILURES.
     """
-    check_request(repository, run_id, (base, candidate, deploy))
+    check_request(repository, run_id, (base, candidate, deploy), hosts)
     sides = describe_sides(checkout, base, candidate)
     current = validate.github_source(repository, run_id)
     run = current["run"]
@@ -244,6 +256,9 @@ def verify(
         manifest = validate.load_manifest(directory / "plan/manifest.json", digest)
         matches = manifest["identity"] == identity
         require(matches, f"identity: expected {identity}, found {manifest['identity']}")
+        required, expected = manifest["scope"]["required"], deployment.host_ids(hosts)
+        matches = required == expected
+        require(matches, f"managed hosts: expected {expected}, the run required {required}")
         source, retry = None, None
         if "retry" in manifest:
             source, retry = verify_retry(repository, manifest, Path(temp, "source"))

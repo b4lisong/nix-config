@@ -1,8 +1,10 @@
-# Manual pilot: build a release candidate for every host on native runners.
+# Manual pilot: evaluate a release candidate for every host, and build it on native
+# runners for the hosts that upgrade from deploy.
 #
 # Read-only. It never publishes, writes a cache, activates a system or uses
-# repository secrets, and a green run authorizes nothing. It covers CI builds only;
-# macOS hosts still need the on-device check that the report lists as pending. See
+# repository secrets, and a green run authorizes nothing. The other hosts are built
+# afterwards by advise-release.yml, for which nothing here waits. Each of them needs the
+# on-device check that the report lists as pending before its own activation. See
 # docs/release-validation.md.
 #
 # Only JSON is uploaded. Raw logs can hold sensitive text and stay on the runner.
@@ -20,7 +22,7 @@ on:
         required: true
         type: string
       retry_run_id:
-        description: Optional ID of a blocked full run; builds only the hosts that did not pass there
+        description: Optional ID of a blocked full run; builds only the required hosts that did not pass there
         required: false
         default: ""
         type: string

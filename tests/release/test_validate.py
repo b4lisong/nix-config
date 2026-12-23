@@ -20,15 +20,55 @@ from inventory import InventoryError
 from test_inventory import DARWIN, NIXOS, evidence, host
 
 B, C, D, TREE = "b" * 40, "c" * 40, "d" * 40, "e" * 40
-ALPHA, BETA, MAC = f"{NIXOS}.alpha", f"{NIXOS}.beta", f"{DARWIN}.mac"
+# These track deploy, so they are required. LAB is a Linux host that is managed manually.
+ALPHA, BETA, GAMMA = (f"{NIXOS}.{name}" for name in ("alpha", "beta", "gamma"))
+LAB, MAC = f"{NIXOS}.lab", f"{DARWIN}.mac"
+REQUIRED, ADVISORY = [ALPHA, BETA, GAMMA], [MAC, LAB]
 
 
 def fleet(char="a"):
     return evidence(
         host("alpha", char=char),
         host("beta", "aarch64-linux", char=char),
+        host("gamma", char=char),
+        host("lab", char=char),
         host("mac", "aarch64-darwin", DARWIN, char),
     )
+
+
+def upgrade(name, **changes):
+    flake = f"github:owner/repo/deploy#{name}"
+    result = {
+        "enable": True,
+        "flake": flake,
+        "flags": ["--refresh", f"--flake {flake}"],
+        "operation": "switch",
+        "upgrade": False,
+        "allowReboot": False,
+        "channel": None,
+        "dates": "daily",
+        "fixedRandomDelay": True,
+        "persistent": True,
+        "randomizedDelaySec": "45min",
+        "rebootWindow": None,
+        "runGarbageCollection": False,
+        "held": True,
+    }
+    return {**result, **changes}
+
+
+def deployment_hosts(release="26.05"):
+    """What deployment.py prints for fleet()."""
+    result = {}
+    for item in fleet()["hosts"]:
+        label = f"{item['family']}.{item['name']}"
+        result[label] = {
+            "platform": item["platform"],
+            "releases": [release] * 3,
+            "smoke": label == BETA,
+            "upgrade": upgrade(item["name"]) if label in REQUIRED else None,
+        }
+    return result
 
 
 def side(commit, release):
@@ -37,7 +77,7 @@ def side(commit, release):
 
 def make_manifest(candidate=C):
     return {
-        "schema": 1,
+        "schema": 2,
         "createdAt": "2026-01-01T00:00:00+00:00",
         "identity": {
             "repository": "owner/repo",
@@ -50,17 +90,19 @@ def make_manifest(candidate=C):
         },
         "inventories": {"base": fleet("a"), "candidate": fleet("c")},
         "smoke": [BETA],
+        "scope": {"required": list(REQUIRED), "advisory": list(ADVISORY)},
     }
 
 
-def make_evidence(manifest, digest):
+def make_evidence(manifest, digest, scope="required"):
     return [
         {
-            "schema": 1,
+            "schema": 2,
             "manifest": digest,
             "runId": 7,
             "runAttempt": 2,
             "id": row["id"],
+            "scope": scope,
             "runner": row["runner"],
             "platform": row["platform"],
             "drvPath": row["drvPath"],
@@ -72,13 +114,14 @@ def make_evidence(manifest, digest):
             "base": {},
             "capacity": {},
         }
-        for row in validate.rows(manifest).values()
+        for row in validate.scoped(manifest, scope).values()
     ]
 
 
 def make_github(manifest):
     names = {"plan": "ubuntu-24.04-arm", "aggregate": "ubuntu-24.04"}
-    names.update({f"validate {i}": r["runner"] for i, r in validate.rows(manifest).items()})
+    required = validate.scoped(manifest, "required")
+    names.update({f"validate {i}": row["runner"] for i, row in required.items()})
     jobs = [
         {
             "name": name,
@@ -145,10 +188,20 @@ class ProblemTests(unittest.TestCase):
         self.documents.append({**removed, "id": f"{NIXOS}.ghost"})
         self.assert_blocked("unknown row")
 
+    def test_advisory_evidence_and_jobs_never_count(self):
+        self.documents += make_evidence(self.manifest, "digest", "advisory")
+        for row_id in ADVISORY:
+            self.assert_blocked(f"unknown row '{row_id}'")
+        self.documents = self.documents[:3]
+        job = {**self.job(f"validate {ALPHA}"), "name": f"validate {LAB}"}
+        self.github["jobs"].append(job)
+        self.assert_blocked(f"unexpected job 'validate {LAB}'")
+
     def test_mismatched_or_stale_rows_block(self):
         other = fleet("d")["hosts"][0]
         for field, value in {
-            "schema": True,
+            "schema": 1,
+            "scope": "advisory",
             "manifest": "other",
             "runId": 6,
             "runAttempt": 1,
@@ -217,8 +270,8 @@ class ProblemTests(unittest.TestCase):
                     self.assert_blocked(f"job {name}: ")
                     job[field] = original
         for conclusion in ("cancelled", "skipped", "timed_out", None):
-            self.job(f"validate {MAC}")["conclusion"] = conclusion
-            self.assert_blocked(f"job validate {MAC}: ")
+            self.job(f"validate {GAMMA}")["conclusion"] = conclusion
+            self.assert_blocked(f"job validate {GAMMA}: ")
 
     def test_job_set_and_runner_label_must_match(self):
         job = self.job(f"validate {ALPHA}")
@@ -339,25 +392,50 @@ class AggregateCliTests(TempCase):
         code, report = self.live(summary=self.dir / "summary.md")
         self.assertEqual((code, report["status"], report["reasons"]), (0, "validated", []))
         self.assertEqual(report["manifest"], self.digest)
-        self.assertEqual({row["id"] for row in report["rows"]}, {ALPHA, BETA, MAC})
-        self.assertIn(C, (self.dir / "summary.md").read_text())
+        self.assertEqual([row["id"] for row in report["rows"]], REQUIRED)
+        self.assertEqual(report["scope"], self.manifest["scope"])
+        text = (self.dir / "summary.md").read_text()
+        self.assertIn(C, text)
+        required, advisory = re.findall(r"^- (?:required|advisory).*", text, re.M)
+        for row_id in validate.rows(self.manifest):
+            self.assertEqual(row_id in required, row_id in REQUIRED)
+            self.assertEqual(row_id in advisory, row_id in ADVISORY)
+
+    def test_missing_required_or_added_advisory_evidence_blocks(self):
+        path = self.dir / f"rows/{GAMMA}/row-{GAMMA}.json"
+        original = path.read_text()
+        path.unlink()
+        code, report = self.live()
+        self.assertEqual((code, report["reasons"]), (1, [f"{GAMMA}: 0 evidence rows"]))
+        path.write_text(original)
+        document = make_evidence(self.manifest, self.digest, "advisory")[0]
+        validate.write_json(self.dir / f"rows/row-{document['id']}.json", document)
+        code, report = self.live()
+        self.assertEqual(code, 1)
+        self.assertIn("unknown row", report["reasons"][0])
 
     def test_on_device_checks_stay_pending_whatever_the_ci_result(self):
-        command = "sudo darwin-rebuild check --flake .#mac"
-        pending = {"id": MAC, "candidate": C, "command": command, "status": "pending"}
+        commands = {
+            LAB: "nixos-rebuild build --flake .#lab",
+            MAC: "sudo darwin-rebuild check --flake .#mac",
+        }
+        pending = [
+            {"id": row_id, "candidate": C, "command": command, "status": "pending"}
+            for row_id, command in commands.items()
+        ]
         for missing, status in ((False, "validated"), (True, "blocked")):
             with self.subTest(status=status):
                 summary = self.dir / f"{status}.md"
                 changes = {"evidence": self.dir / "absent"} if missing else {}
                 _, report = self.live(summary=summary, **changes)
                 self.assertEqual(report["status"], status)
-                self.assertEqual(report["onDevice"], [pending])
+                self.assertEqual(report["onDevice"], pending)
                 self.assertEqual(report["authorization"], "none")
                 text = summary.read_text()
                 self.assertIn(f"CI build validation: {status}", text)
                 self.assertIn("authorizes no publication, activation or rollout", text)
                 section = text.split("### On-device checks: pending\n")[1]
-                for value in (MAC, C, command):
+                for value in (C, *commands, *commands.values(), "only before activating"):
                     self.assertIn(value, section)
                 self.assertNotIn(ALPHA, section)
 
@@ -367,6 +445,7 @@ class AggregateCliTests(TempCase):
                 summary = self.dir / "unknown.md"
                 _, report = self.live(summary=summary, **change)
                 self.assertIsNone(report["onDevice"])
+                self.assertIsNone(report["scope"])
                 self.assertIn("### On-device checks: unknown", summary.read_text())
                 summary.unlink()
 
@@ -417,12 +496,53 @@ class AggregateCliTests(TempCase):
                 code, _ = self.live(manifest=self.dir / "bad.json", digest=digest)
                 self.assertEqual(code, 1)
 
+    def test_scope_must_be_an_exact_partition_of_all_hosts(self):
+        for name, required, advisory in (
+            ("nothing required", [], sorted([*REQUIRED, *ADVISORY])),
+            ("omitted required", [ALPHA, BETA], ADVISORY),
+            ("omitted advisory", REQUIRED, [MAC]),
+            ("in both", REQUIRED, sorted([*ADVISORY, ALPHA])),
+            ("duplicate", [ALPHA, *REQUIRED], ADVISORY),
+            ("unsorted", REQUIRED[::-1], ADVISORY),
+            ("unknown", REQUIRED, [MAC, f"{NIXOS}.ghost", LAB]),
+            ("required Mac", sorted([MAC, *REQUIRED]), [LAB]),
+            ("not a list", REQUIRED, None),
+        ):
+            with self.subTest(name=name):
+                manifest = make_manifest()
+                manifest["scope"] = {"required": required, "advisory": advisory}
+                self.assert_unloadable(manifest, "scope")
+        for scope in (None, {"required": REQUIRED}, {**make_manifest()["scope"], "x": []}):
+            with self.subTest(scope=scope):
+                self.assert_unloadable({**make_manifest(), "scope": scope}, "scope")
+
+    def test_everything_can_be_required(self):
+        manifest = make_manifest()
+        manifest["inventories"] = {s: evidence(host("alpha")) for s in ("base", "candidate")}
+        manifest.update(smoke=[], scope={"required": [ALPHA], "advisory": []})
+        digest = validate.write_json(self.dir / "small.json", manifest)
+        loaded = validate.load_manifest(self.dir / "small.json", digest)
+        self.assertEqual(validate.scoped(loaded, "advisory"), {})
+        self.assertEqual(validate.on_device(loaded), [])
+
+    def test_manifests_from_before_the_scopes_are_rejected(self):
+        manifest = make_manifest()
+        self.assert_unloadable({**manifest, "schema": 1}, "unsupported schema")
+        del manifest["scope"]
+        self.assert_unloadable({**manifest, "schema": 1}, "unsupported schema")
+        self.assert_unloadable(manifest, "expected exactly")
+
+    def assert_unloadable(self, manifest, message):
+        digest = validate.write_json(self.dir / "bad.json", manifest)
+        with self.assertRaisesRegex(InventoryError, message):
+            validate.load_manifest(self.dir / "bad.json", digest)
+
 
 class PlanTests(TempCase):
     def setUp(self):
         super().setUp()
         self.inventories = {"base": fleet("a"), "candidate": fleet("c")}
-        self.hermes = {s: {"alpha": False, "beta": True} for s in self.inventories}
+        self.hosts = {"base": deployment_hosts(), "candidate": deployment_hosts("26.11")}
         self.failing = set()
         self.commands = []
         validate.write_json(self.dir / "identity.json", make_manifest()["identity"])
@@ -433,7 +553,7 @@ class PlanTests(TempCase):
             if directory.name in self.failing:
                 raise InventoryError("exit code 1")
             return b""
-        source = self.inventories if "emit" in command else self.hermes
+        source = self.inventories if "emit" in command else self.hosts
         return json.dumps(source[directory.name]).encode()
 
     def plan(self):
@@ -451,12 +571,58 @@ class PlanTests(TempCase):
         lines = output.read_text().splitlines() if output.exists() else []
         return code, err, dict(line.split("=", 1) for line in lines)
 
+    def assert_plan_blocked(self, message):
+        """Expect a rejection without a matrix, then make room for another plan."""
+        code, err, outputs = self.plan()
+        self.assertEqual((code, outputs), (1, {}))
+        self.assertIn(message, err)
+        self.assertFalse((self.dir / "plan/manifest.json").exists())
+        for path in (self.dir / "plan").iterdir():
+            path.unlink()
+        (self.dir / "plan").rmdir()
+
+    def test_only_hosts_that_track_deploy_are_required(self):
+        _, _, outputs = self.plan()
+        manifest = validate.load_manifest(self.dir / "plan/manifest.json", outputs["digest"])
+        self.assertEqual(manifest["scope"], {"required": REQUIRED, "advisory": ADVISORY})
+
+    def test_the_managed_set_must_be_the_same_and_not_empty(self):
+        def change(label, **fields):
+            self.hosts["candidate"][label].update(fields)
+
+        lost = "the candidate loses ['gamma']"
+        for message, action in (
+            (lost, lambda: change(GAMMA, upgrade=None)),
+            ("lab: newly upgrades", lambda: change(LAB, upgrade=upgrade("lab"))),
+            # The same number of hosts, but not the same ones.
+            (lost, lambda: [change(GAMMA, upgrade=None), change(LAB, upgrade=upgrade("lab"))]),
+            ("no host upgrades", lambda: [change(i, upgrade=None) for i in REQUIRED]),
+            ("not github", lambda: change(ALPHA, upgrade=upgrade("alpha", flake="path:/x"))),
+            ("no longer honours", lambda: change(ALPHA, upgrade=upgrade("alpha", held=False))),
+            ("settings changed", lambda: change(ALPHA, upgrade=upgrade("alpha", dates="x"))),
+        ):
+            with self.subTest(message=message):
+                self.hosts = {"base": deployment_hosts(), "candidate": deployment_hosts()}
+                action()
+                self.assert_plan_blocked(message)
+
+    def test_evaluated_hosts_must_match_the_inventory(self):
+        for side in ("base", "candidate"):
+            for change in (
+                lambda hosts: hosts.pop(LAB),
+                lambda hosts: hosts.update({f"{NIXOS}.ghost": hosts[LAB]}),
+                lambda hosts: hosts[MAC].update(platform="x86_64-linux"),
+            ):
+                self.hosts = {"base": deployment_hosts(), "candidate": deployment_hosts()}
+                change(self.hosts[side])
+                self.assert_plan_blocked("do not match the inventory")
+
     def test_matrix_comes_from_validated_platforms(self):
         code, err, outputs = self.plan()
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(
             {row["id"]: row["runner"] for row in json.loads(outputs["matrix"])},
-            {ALPHA: "ubuntu-24.04", BETA: "ubuntu-24.04-arm", MAC: "macos-15"},
+            {ALPHA: "ubuntu-24.04", BETA: "ubuntu-24.04-arm", GAMMA: "ubuntu-24.04"},
         )
         path = self.dir / "plan/manifest.json"
         manifest = validate.load_manifest(path, outputs["digest"])
@@ -465,39 +631,29 @@ class PlanTests(TempCase):
         check = next(c for c, _ in self.commands if "check" in c)
         self.assertIn("--all-systems", check)
         nix = [c for c, _ in self.commands if c[0] == "nix"]
-        self.assertEqual(len(nix), 3)  # The smoke capability of both sides and the check.
-        for command in nix:
-            self.assertTrue({"--no-write-lock-file", "--no-update-lock-file"} <= set(command))
-        # Both inventories come from the trusted emitter, not the candidate's copy.
-        emitters = {c[c.index("emit") - 1] for c, _ in self.commands if "emit" in c}
-        self.assertEqual(emitters, {str(ROOT / "scripts/release/inventory.py")})
+        self.assertEqual(nix, [check])
+        self.assertTrue({"--no-write-lock-file", "--no-update-lock-file"} <= set(check))
+        # Both sides are evaluated by the trusted scripts, not the candidate's copies.
+        for script, releases in (("inventory.py", None), ("deployment.py", ["26.05", "26.11"])):
+            path = str(ROOT / "scripts/release" / script)
+            found = [c for c, _ in self.commands if path in c]
+            self.assertEqual(len(found), 2)
+            if releases:
+                self.assertEqual([c[-1] for c in found], releases)
 
     def test_inventory_changes_block(self):
         for hosts in (fleet()["hosts"][:2], [*fleet()["hosts"], host("extra")]):
             with self.subTest(count=len(hosts)):
                 self.inventories["candidate"] = evidence(*hosts)
-                self.hermes["candidate"] = {
-                    h["name"]: h["name"] == "beta" for h in hosts if h["family"] == NIXOS
-                }
-                code, err, outputs = self.plan()
-                self.assertEqual((code, outputs), (1, {}))
-                self.assertIn("inventories differ", err)
-                for path in (self.dir / "plan").iterdir():
-                    path.unlink()
-                (self.dir / "plan").rmdir()
+                self.assert_plan_blocked("inventories differ")
 
     def test_dropped_smoke_capability_blocks(self):
-        self.hermes["candidate"]["beta"] = False
-        code, err, outputs = self.plan()
-        self.assertEqual((code, outputs), (1, {}))
-        self.assertIn("dropped", err)
-
-    def test_malformed_capability_blocks(self):
-        for value in ({"alpha": False}, {"alpha": False, "beta": "yes"}, []):
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
-                self.dir, self.hermes["candidate"] = Path(temp).resolve(), value
-                validate.write_json(self.dir / "identity.json", make_manifest()["identity"])
-                self.assertEqual(self.plan()[0], 1)
+        for label in (BETA, LAB):  # An advisory host cannot lose it either.
+            with self.subTest(label=label):
+                self.hosts["base"][label]["smoke"] = True
+                self.hosts["candidate"][label]["smoke"] = False
+                self.assert_plan_blocked("dropped")
+                self.hosts["candidate"][label]["smoke"] = True
 
     def test_failed_check_reports_the_base_result(self):
         self.failing = {"candidate"}
@@ -519,7 +675,7 @@ class BuildTests(TempCase):
         self.manifest = manifest
         self.digest = validate.write_json(self.dir / "manifest.json", manifest)
 
-    def build(self, row_id, runner=None):
+    def build(self, row_id, runner=None, scope=None):
         rows = {s: validate.rows(self.manifest, s)[row_id] for s in ("base", "candidate")}
 
         def run(command, directory, log, allowed=None):
@@ -561,6 +717,7 @@ class BuildTests(TempCase):
                 f"--digest={self.digest}",
                 f"--id={row_id}",
                 f"--runner={runner or rows['base']['runner']}",
+                f"--scope={scope or rows['base']['scope']}",
                 f"--base={self.dir / 'base'}",
                 f"--candidate={self.dir / 'candidate'}",
                 f"--output={self.dir / 'row'}",
@@ -572,15 +729,25 @@ class BuildTests(TempCase):
         return [words for words, _ in self.commands]
 
     def test_every_platform_produces_acceptable_evidence(self):
-        documents = []
-        for row_id in (ALPHA, BETA, MAC):
-            code, err, document = self.build(row_id)
+        documents = {}
+        for row_id in (*REQUIRED, *ADVISORY):
+            code, err, documents[row_id] = self.build(row_id)
             self.assertEqual((code, err), (0, ""))
-            documents.append(document)
         github = make_github(self.manifest)
+        required = [documents[row_id] for row_id in REQUIRED]
         self.assertEqual(
-            validate.problems(self.manifest, self.digest, documents, github), []
+            validate.problems(self.manifest, self.digest, required, github), []
         )
+        for row_id in ADVISORY:
+            found = validate.row_problems(documents[row_id], self.manifest, self.digest)
+            self.assertEqual(found, [])
+
+    def test_a_host_is_built_only_in_its_own_scope(self):
+        for row_id, scope in ((LAB, "required"), (MAC, "required"), (ALPHA, "advisory")):
+            with self.subTest(row_id=row_id):
+                code, err, document = self.build(row_id, scope=scope)
+                self.assertEqual((code, document, self.commands), (1, None, []))
+                self.assertIn("unknown row", err)
 
     def test_linux_commands_and_trusted_smoke(self):
         self.build(BETA)

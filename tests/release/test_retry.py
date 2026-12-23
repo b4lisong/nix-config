@@ -1,7 +1,7 @@
 """Run: python3 -B -m unittest discover -s tests/release
 
-The fixture replays a real pattern: two Linux hosts passed, the macOS job was cancelled
-without evidence, and the aggregate job failed. Run 7 attempt 2 is the previous full run
+The fixture replays a real pattern: two required hosts passed, the job of the third was
+cancelled without evidence, and the aggregate job failed. Run 7 attempt 2 is the previous full run
 and run 9 attempt 1 retries it.
 """
 
@@ -13,8 +13,8 @@ from unittest import mock
 import validate
 from inventory import InventoryError
 from test_inventory import evidence, host
-from test_validate import ALPHA, B, BETA, C, D, MAC, ROOT, TempCase
-from test_validate import make_evidence, make_github, make_manifest
+from test_validate import ALPHA, B, BETA, C, D, GAMMA, LAB, MAC, REQUIRED, ROOT, TempCase
+from test_validate import deployment_hosts, make_evidence, make_github, make_manifest
 
 FULL = "without retry_run_id"
 
@@ -39,10 +39,10 @@ class RetryCase(TempCase):
         path = self.folder / "plan/manifest.json"
         digest = validate.write_json(path, self.previous)
         documents = make_evidence(self.previous, digest)
-        self.originals = {d["id"]: d for d in documents if d["id"] != MAC}
+        self.originals = {d["id"]: d for d in documents if d["id"] != GAMMA}
         write_rows(self.dir / "old-rows", self.originals.values())
         github = make_github(self.previous)
-        find(github["jobs"], MAC)["conclusion"] = "cancelled"
+        find(github["jobs"], GAMMA)["conclusion"] = "cancelled"
         # The report comes from the real aggregator, not from a hand-written fixture.
         code, self.report = self.aggregate(
             github,
@@ -117,10 +117,13 @@ class SelectTests(RetryCase):
                 check(side, "identity", side, key, value="other")
             check("inventories", "inventories", side, value=evidence(host("alpha")))
         check("smoke", "smoke", value=[])
+        # A host that only now became required has no evidence that could be reused.
+        check("scope", "scope", value={"required": [*REQUIRED, LAB], "advisory": [MAC]})
 
     def test_untrustworthy_rows_reject(self):
         rows = {
-            "schema": 2,
+            "schema": 1,
+            "scope": "advisory",
             "manifest": "0" * 64,
             "runId": 6,
             "runAttempt": 1,
@@ -138,6 +141,7 @@ class SelectTests(RetryCase):
             ("expected exactly", lambda r: r[0].update(ready=True)),
             ("duplicate or unknown", lambda r: r.append(copy.deepcopy(r[0]))),
             ("duplicate or unknown", lambda r: r[0].update(id="ghost")),
+            ("duplicate or unknown", lambda r: r[0].update(id=LAB)),
         ):
             with self.subTest(message=message):
                 self.rejects(message, lambda: change(self.report["rows"]))
@@ -188,7 +192,7 @@ class SelectTests(RetryCase):
         self.rejects(f"nothing to reuse.*{FULL}", lambda: self.report.update(rows=[]))
         digest = self.report["manifest"]
         self.report["rows"] = make_evidence(self.previous, digest)
-        find(self.source["jobs"], MAC)["conclusion"] = "success"
+        find(self.source["jobs"], GAMMA)["conclusion"] = "success"
         self.rejects(f"no host left.*{FULL}", lambda: None)
 
 
@@ -204,7 +208,7 @@ class FlowTests(RetryCase):
         def run(command, directory, log, allowed=None):
             if "emit" in command:
                 return json.dumps(self.manifest["inventories"][directory.name]).encode()
-            return b"" if "check" in command else b'{"alpha": false, "beta": true}'
+            return b"" if "check" in command else json.dumps(deployment_hosts()).encode()
 
         output = self.dir / f"{name}-output"
         with mock.patch.object(validate, "run", side_effect=run):
@@ -223,7 +227,7 @@ class FlowTests(RetryCase):
         return code, err, dict(line.split("=", 1) for line in lines)
 
     def prepare(self, change=None):
-        """Plan the retry and return the GitHub state of a run that built only MAC."""
+        """Plan the retry and return the GitHub state of a run that built only GAMMA."""
         code, err, outputs = self.plan()
         self.assertEqual((code, err), (0, ""))
         self.path, self.digest = self.dir / "plan/manifest.json", outputs["digest"]
@@ -234,7 +238,7 @@ class FlowTests(RetryCase):
         self.documents = make_evidence(self.manifest, self.digest)
         for document in self.documents:
             document.update(runId=9, runAttempt=1)
-        write_rows(self.dir / "rows", [d for d in self.documents if d["id"] == MAC])
+        write_rows(self.dir / "rows", [d for d in self.documents if d["id"] == GAMMA])
         github = make_github(self.manifest)
         github["run"].update(id=9, run_attempt=1)
         for job in github["jobs"]:
@@ -267,7 +271,7 @@ class FlowTests(RetryCase):
         code, err, outputs = self.plan()
         self.assertEqual((code, err), (0, ""))
         matrix = json.loads(outputs["matrix"])
-        self.assertEqual(matrix, [{"id": MAC, "runner": "macos-15"}])
+        self.assertEqual(matrix, [{"id": GAMMA, "runner": "ubuntu-24.04"}])
         path = self.dir / "plan/manifest.json"
         retry = validate.load_manifest(path, outputs["digest"])["retry"]
         self.assertEqual((retry["runId"], retry["runAttempt"]), (7, 2))
@@ -299,14 +303,14 @@ class FlowTests(RetryCase):
         github = self.prepare()
         code, report = self.finish(github, summary=self.dir / "summary.md")
         self.assertEqual((code, report["status"], report["reasons"]), (0, "validated", []))
-        self.assertEqual([(d["id"], d["runId"]) for d in report["rows"]], [(MAC, 9)])
+        self.assertEqual([(d["id"], d["runId"]) for d in report["rows"]], [(GAMMA, 9)])
         retry = report["retry"]
         self.assertEqual({d["id"]: d for d in retry["rows"]}, self.originals)
         self.assertEqual(set(retry["jobs"]), {ALPHA, BETA})
-        self.assertEqual([item["id"] for item in report["onDevice"]], [MAC])
+        self.assertEqual([item["id"] for item in report["onDevice"]], [LAB, MAC])
         text = (self.dir / "summary.md").read_text()
         built, reused = re.findall(r"^- (?:assigned|reused).*", text, re.M)
-        self.assertIn(MAC, built)
+        self.assertIn(GAMMA, built)
         self.assertNotIn(ALPHA, built)
         self.assertIn("actions/runs/7/attempts/2", reused)
         for row_id in (ALPHA, BETA):
@@ -329,10 +333,10 @@ class FlowTests(RetryCase):
         jobs = github["jobs"]
         github["jobs"] = self.all_jobs
         self.assert_blocked(f"unexpected job 'validate {ALPHA}'", github)
-        github["jobs"] = [job for job in jobs if job["name"] != f"validate {MAC}"]
-        self.assert_blocked(f"job validate {MAC}: found 0", github)
+        github["jobs"] = [job for job in jobs if job["name"] != f"validate {GAMMA}"]
+        self.assert_blocked(f"job validate {GAMMA}: found 0", github)
         github["jobs"] = jobs
-        self.assert_blocked(f"{MAC}: 0 evidence", github, evidence=self.dir / "absent")
+        self.assert_blocked(f"{GAMMA}: 0 evidence", github, evidence=self.dir / "absent")
         write_rows(self.dir / "rows", self.documents[:1])
         self.assert_blocked(f"unknown row '{ALPHA}'", github)
 
@@ -342,7 +346,8 @@ class FlowTests(RetryCase):
 
     def test_malformed_retry_records_block(self):
         self.prepare()
-        for reused in ([], [ALPHA, BETA, MAC], ["ghost"], [BETA, ALPHA], [ALPHA, ALPHA]):
+        cases = ([], REQUIRED, ["ghost"], [BETA, ALPHA], [ALPHA, ALPHA], [ALPHA, LAB])
+        for reused in cases:
             with self.subTest(reused=reused):
                 manifest = json.loads(self.path.read_text())
                 manifest["retry"]["reused"] = reused

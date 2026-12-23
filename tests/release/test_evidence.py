@@ -18,7 +18,7 @@ import zipfile
 from unittest import mock
 
 # test_validate comes first because it puts scripts/release on sys.path.
-from test_validate import ALPHA, B, BETA, C, D, MAC
+from test_validate import ADVISORY, ALPHA, B, BETA, C, D, GAMMA, LAB, MAC
 from test_validate import make_evidence, make_github, make_manifest, side
 from test_retry import RetryCase, find, write_rows
 
@@ -162,6 +162,7 @@ class EvidenceCase(RetryCase):
     def verify(self, **changes):
         request = {"repository": "owner/repo", "run_id": self.run_id}
         request.update(base=B, candidate=C, deploy=D, checkout=self.dir)
+        request.update(hosts=["alpha", "beta", "gamma"])
         return evidence.verify(**{**request, **changes})
 
     def rejects(self, message, change=lambda: None, **request):
@@ -231,6 +232,7 @@ class FullRunTests(EvidenceCase):
             "base": ("main", B[:12], B.upper(), f"{B}\n", None),
             "candidate": ("", C.upper()),
             "deploy": ("deploy", None),
+            "hosts": ([], ["beta", "alpha"], ["alpha", "alpha"], [ALPHA], "alpha", None),
         }.items():
             for value in values:
                 with self.subTest(field=field, value=value):
@@ -308,7 +310,7 @@ class FullRunTests(EvidenceCase):
                 self.rejects("moved")
 
     def test_job_records_must_all_be_successful(self):
-        for name in ("plan", "aggregate", ALPHA, MAC):
+        for name in ("plan", "aggregate", ALPHA, GAMMA):
             for fields in (
                 {"conclusion": "failure"},
                 {"conclusion": "skipped"},
@@ -405,7 +407,10 @@ class FullRunTests(EvidenceCase):
         for message, change in (
             ("status", lambda r: r.update(status="unverified")),
             ("status", lambda r: r.update(status="blocked")),
-            ("schema", lambda r: r.update(schema=2)),
+            ("schema", lambda r: r.update(schema=1)),
+            ("scope", lambda r: r["scope"].update(advisory=[])),
+            ("unknown row", lambda r: r["rows"][0].update(id=LAB)),
+            ("scope does not", lambda r: r["rows"][0].update(scope="advisory")),
             ("reasons", lambda r: r.update(reasons=["x"])),
             ("authorization", lambda r: r.update(authorization="all")),
             ("onDevice", lambda r: r.update(onDevice=[])),
@@ -443,6 +448,45 @@ class FullRunTests(EvidenceCase):
         ):
             self.rejects("identity", lambda: self.forge_plan(change))
         self.rejects("checks do not", lambda: self.forge_plan(lambda m: m.update(smoke=[])))
+        self.rejects("unsupported schema", lambda: self.forge_plan(lambda m: m.update(schema=1)))
+
+    def test_required_hosts_must_be_the_managed_ones(self):
+        for hosts in (["alpha", "beta"], ["alpha", "beta", "gamma", "lab"], ["alpha", "beta", "lab"]):
+            with self.subTest(hosts=hosts):
+                self.rejects("managed hosts", hosts=hosts)
+
+    def test_a_consistently_forged_scope_cannot_omit_a_managed_host(self):
+        """Everything in the run agrees that GAMMA was advisory, so only the caller can tell."""
+
+        def forge():
+            scope = {"required": [ALPHA, BETA], "advisory": sorted([*ADVISORY, GAMMA])}
+            self.forge_plan(lambda manifest: manifest.update(scope=scope))
+            self.hub["runs"][7]["jobs"].remove(self.job(GAMMA))
+
+            def agree(report):
+                report["scope"] = scope
+                report["rows"] = [row for row in report["rows"] if row["id"] != GAMMA]
+                del report["jobs"][f"validate {GAMMA}"]
+
+                pending = {"candidate": C, "status": "pending"}
+                pending.update(id=GAMMA, command="nixos-rebuild build --flake .#gamma")
+                report["onDevice"].insert(0, pending)
+
+            self.forge_report(agree)
+
+        self.rejects("managed hosts", forge)
+        saved = copy.deepcopy(self.hub)
+        forge()
+        self.verify(hosts=["alpha", "beta"])  # It really is consistent otherwise.
+        self.hub = saved
+
+    def test_advisory_results_are_never_part_of_the_evidence(self):
+        for row_id in (LAB, MAC):
+            job = {**self.job(ALPHA), "name": f"validate {row_id}"}
+            self.rejects("unexpected job", lambda: self.hub["runs"][7]["jobs"].append(job))
+        path = ".github/workflows/advise-release.yml"
+        self.rejects("run record", lambda: self.record().update(path=path))
+        self.rejects("run record", lambda: self.record().update(event="workflow_run"))
 
 
 class TargetedRetryTests(EvidenceCase):
@@ -457,7 +501,7 @@ class TargetedRetryTests(EvidenceCase):
         raw = self.raw(self.names["report"], "report.json")
         self.assertEqual(self.verify(), hashlib.sha256(raw).hexdigest())
         retry = json.loads(raw)["retry"]
-        self.assertEqual((retry["assigned"], retry["reused"]), ([MAC], [ALPHA, BETA]))
+        self.assertEqual((retry["assigned"], retry["reused"]), ([GAMMA], [ALPHA, BETA]))
         last = max(i for i, path in enumerate(self.calls) if path.endswith("/zip"))
         for run_id in (7, 9):
             self.assertIn(f"{REPO}/actions/runs/{run_id}", self.calls[last + 1 :])
@@ -520,7 +564,7 @@ class TargetedRetryTests(EvidenceCase):
             lambda r: r["retry"]["rows"].pop(),
             lambda r: r["retry"]["rows"].append(r["retry"]["rows"][0]),
             lambda r: r["retry"]["rows"][0].update(runId=9),
-            lambda r: r["retry"].update(assigned=[ALPHA, MAC]),
+            lambda r: r["retry"].update(assigned=[ALPHA, GAMMA]),
             lambda r: r["retry"].update(reused=[ALPHA]),
             lambda r: r["retry"]["jobs"].pop(ALPHA),
             lambda r: r["retry"].update(extra=1),
