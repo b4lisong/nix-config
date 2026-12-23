@@ -13,6 +13,7 @@
 # of the default branch. The `candidate` checkout is data to evaluate and build.
 # The API token is passed only to steps that do not evaluate the candidate.
 name: Validate release candidate
+run-name: Validate release ${{ inputs.candidate }}
 
 on:
   workflow_dispatch:

@@ -120,8 +120,11 @@ def unpack(data, names, label):
         raise validate.InventoryError(f"{label}: invalid zip archive: {error}") from error
 
 
-def fetch_artifact(repository, run_id, run, kind):
-    """Return the relevant file of one artifact that belongs to this attempt of a run."""
+def fetch_artifact(repository, run_id, run, kind, contents=None):
+    """Return the relevant file of one artifact that belongs to this attempt of a run.
+
+    contents describes an artifact of another workflow, like an entry of ARTIFACTS.
+    """
     name = f"release-{kind}-{run_id}-{run['run_attempt']}"
     label = f"artifact {name}"
     query = f"artifacts?name={name}&per_page=100"
@@ -147,7 +150,7 @@ def fetch_artifact(repository, run_id, run, kind):
     data = download(f"repos/{repository}/actions/artifacts/{artifact_id}/zip")
     actual = f"sha256:{hashlib.sha256(data).hexdigest()}"
     require(actual == digest, f"{label}: expected digest {digest}, found {actual}")
-    names, wanted = ARTIFACTS[kind]
+    names, wanted = contents or ARTIFACTS[kind]
     return unpack(data, names, label)[wanted]
 
 

@@ -1,0 +1,172 @@
+# Manual: rehearse the next NixOS release, publish the pins as one draft pull request and
+# request its validation. See docs/release-draft.md.
+#
+# It never merges, promotes, builds, caches or activates anything, and no result authorizes
+# anything. There are deliberately no inputs: a run always describes the real sources and
+# branches. Nothing starts it but a person.
+#
+#   rehearse  Runs Nix, so it can only read and its decision step gets no token.
+#   publish   Writes the reserved branch automated/release-YY.MM and its draft.
+#   dispatch  Starts validate-release.yml on main for exactly that commit.
+#
+# The two writers run only for a prepared but untested release. They use only the scripts of
+# the dispatched commit of main, treat the candidate as data and check everything again.
+# The names of the jobs and of the receipt are part of the ownership check in draft.py.
+name: Draft release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-release
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    name: rehearse
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # Longer than the time limit of the update itself, so that it can still be reported.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+      digest: ${{ steps.gate.outputs.digest }}
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # Pinned to v21 with only the default cache, as in validate-release.yml.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          # The default would store the job token in nix.conf.
+          github-token: ""
+
+      - name: Export the base
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git -C trusted archive --output="$RUNNER_TEMP/base.tar" "$GITHUB_SHA"
+          tar -xf "$RUNNER_TEMP/base.tar" -C "$RUNNER_TEMP/base"
+
+      # The same command as in rehearse-release.yml. The log can quote remote text, so it
+      # stays here. A blocked or stale decision fails this step.
+      - name: Decide
+        run: |
+          python3 -B trusted/scripts/release/decision.py \
+            --git=trusted --commit="$GITHUB_SHA" --summary="$GITHUB_STEP_SUMMARY" \
+            "$RUNNER_TEMP/base" "$RUNNER_TEMP/rehearsal" 2>"$RUNNER_TEMP/rehearsal.log"
+
+      - name: Check whether the decision allows a draft
+        id: gate
+        run: python3 -B trusted/scripts/release/draft.py gate --rehearsal="$RUNNER_TEMP/rehearsal"
+
+      - name: Upload the decision
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rehearsal/decision.json
+            ${{ runner.temp }}/rehearsal/flake.lock
+            ${{ runner.temp }}/rehearsal/flake.nix
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: publish
+    needs: rehearse
+    if: needs.rehearse.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read # The records and the receipt of the run that wrote the draft.
+    outputs:
+      candidate: ${{ steps.publish.outputs.candidate }}
+      target: ${{ steps.publish.outputs.target }}
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          # The history of main, to prove where an existing draft comes from.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the decision
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rehearsal
+
+      - name: Write the draft
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.rehearse.outputs.digest }}
+        run: |
+          python3 -B trusted/scripts/release/draft.py publish \
+            --git=trusted --rehearsal="$RUNNER_TEMP/rehearsal" --digest="$DIGEST" \
+            --receipt="$RUNNER_TEMP/receipt.json"
+
+      # Proves to later runs that this draft is theirs. Without it they stop.
+      - name: Upload the receipt
+        if: steps.publish.outputs.published == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-draft-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          retention-days: 90
+
+  dispatch:
+    name: dispatch
+    needs: publish
+    # Also for an unchanged draft, whose validation may not have been requested yet.
+    if: needs.publish.outputs.candidate != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Request the validation
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.publish.outputs.candidate }}
+          TARGET: ${{ needs.publish.outputs.target }}
+        run: |
+          python3 -B trusted/scripts/release/draft.py dispatch \
+            --git=trusted --candidate="$CANDIDATE" --target="$TARGET" \
+            --record="$RUNNER_TEMP/dispatch.json"
+
+      - name: Upload the record
+        if: steps.dispatch.outputs.dispatched == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dispatch.json
+          if-no-files-found: error
+          retention-days: 90
