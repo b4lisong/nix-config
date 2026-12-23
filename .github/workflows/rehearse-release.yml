@@ -1,0 +1,77 @@
+# Manual rehearsal: is there a new stable NixOS release, and what would it need next?
+#
+# Read-only. It proposes at most a new flake.nix and flake.lock as an artifact. It never
+# evaluates or builds a host, pushes, opens a pull request, starts another run or notifies
+# anyone, and no result authorizes anything. See docs/release-rehearsal.md.
+#
+# There are deliberately no inputs: a run always describes the real sources and branches.
+# The scripts and the base are both the dispatched commit of main. The actions may have
+# tokens, such as the default job token of checkout; the decision step is explicitly given none.
+name: Rehearse release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearse-release
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    name: rehearse
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # Longer than the time limit of the update itself, so that it can still be reported.
+    timeout-minutes: 45
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # Pinned to v21 with only the default cache, as in validate-release.yml.
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          # The default would store the job token in nix.conf.
+          github-token: ""
+
+      - name: Export the base
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git -C trusted archive --output="$RUNNER_TEMP/base.tar" "$GITHUB_SHA"
+          tar -xf "$RUNNER_TEMP/base.tar" -C "$RUNNER_TEMP/base"
+
+      # Reads the branches before and after. The log can quote remote text, so it stays here.
+      - name: Decide
+        run: |
+          python3 -B trusted/scripts/release/decision.py \
+            --git=trusted --commit="$GITHUB_SHA" --summary="$GITHUB_STEP_SUMMARY" \
+            "$RUNNER_TEMP/base" "$RUNNER_TEMP/rehearsal" 2>"$RUNNER_TEMP/rehearsal.log"
+
+      - name: Report a missing decision
+        if: always()
+        run: |
+          if [ ! -e "$RUNNER_TEMP/rehearsal/decision.json" ]; then
+            echo "## Release rehearsal: no decision" >>"$GITHUB_STEP_SUMMARY"
+            echo "The run stopped early. Whether a release exists is unknown." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The two flake files exist only if prepare.py verified them.
+      - name: Upload the decision
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rehearsal/decision.json
+            ${{ runner.temp }}/rehearsal/flake.lock
+            ${{ runner.temp }}/rehearsal/flake.nix
+          if-no-files-found: error
+          retention-days: 30

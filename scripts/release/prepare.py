@@ -207,13 +207,14 @@ class Page(HTMLParser):
             self.links[-1][1] += data
 
 
-def announced_release(body):
-    """Read the newest stable release from the announcement feed."""
+def announced_release(body, only=None):
+    """Read the newest stable release, or only the given one, from the announcement feed."""
     found = {}
     for item in ET.fromstring(body).iter("item"):
         # Prerelease titles such as "NixOS 26.11beta released" do not match.
         title = (item.findtext("title") or "").strip()
-        if match := re.fullmatch(rf"NixOS ({VERSION}) released", title):
+        match = re.fullmatch(rf"NixOS ({VERSION}) released", title)
+        if match and only in (None, match[1]):
             require(match[1] not in found, f"{title!r} is announced more than once")
             found[match[1]] = item
     require(found, f"{FEED}: no stable release")
@@ -244,10 +245,11 @@ def announced_release(body):
     }
 
 
-def documented_release(body):
-    """Read the first released version and its date from the manual's contents."""
+def documented_release(body, only=None):
+    """Read the first released version, or only the given one, and its date from the manual."""
     for href, text in Page(body.decode()).links:
-        if anchor := re.fullmatch(rf"[^#]*#sec-release-({VERSION})", href):
+        anchor = re.fullmatch(rf"[^#]*#sec-release-({VERSION})", href)
+        if anchor and only in (None, anchor[1]):
             label = " ".join(text.split())
             heading = re.fullmatch(HEADING, label)
             valid = heading and heading[1] == anchor[1]
@@ -294,22 +296,27 @@ def verify(candidate, before, flake, base_tree, refs, revs):
     require(same, "flake.lock: changed beyond the release pins")
 
 
-def prepare(base, destination):
+def prepare(base, destination, facts=None):
+    """Prepare a candidate; facts, if given, collects what was known before a failure."""
+    facts = {} if facts is None else facts
     with stage("input"):
         before = snapshot(base)
         require(".git" not in before, f"{base}: contains .git, not a clean export")
         destination = check_destination(base, destination)
         text = (base / "flake.nix").read_bytes().decode()
         current, pins = read_pins(text)
+        facts["current"] = current
         base_tree = load_lock(base / "flake.lock")
         old_revs = {a: check_pin(base_tree, a, pin["ref"]) for a, pin in pins.items()}
     with stage("fetch"):
         feed, manual = fetch(FEED), fetch(MANUAL)
+        facts.update(feed=feed, manual=manual)
     with stage("release"):
         release = announced_release(feed)
         version = release["version"]
         announced, documented = (version, release["released"]), documented_release(manual)
         require(announced == documented, f"sources disagree: {announced}, {documented}")
+        facts["release"] = release  # Only what both sources confirm.
         result = {"schema": 1, "status": "current", "current": current, "release": release}
         if current == version:
             return result
