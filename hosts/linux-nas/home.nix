@@ -2,6 +2,7 @@
   lib,
   pkgs,
   myvars,
+  osConfig,
   ...
 }: {
   # Import user configuration layers
@@ -36,6 +37,40 @@
       unzip
       zip
       p7zip
+    ];
+  };
+
+  # NVENC device for rootless Docker. Declared here because RootlessKit's /run
+  # is a stale copy, which breaks the stock generator's spec in /run/cdi.
+  # Library paths target Torsher's Debian x86_64 image.
+  xdg.configFile."cdi/nas-nvenc.json".text = builtins.toJSON {
+    cdiVersion = "0.5.0";
+    kind = "nas.local/nvenc";
+    devices = [
+      {
+        name = "0";
+        containerEdits = {
+          deviceNodes =
+            map (path: {
+              inherit path;
+              permissions = "rw";
+            }) [
+              "/dev/nvidia0"
+              "/dev/nvidiactl"
+              "/dev/nvidia-uvm"
+            ];
+          mounts =
+            map (name: {
+              hostPath = "${lib.getLib osConfig.hardware.nvidia.package}/lib/${name}";
+              containerPath = "/usr/lib/x86_64-linux-gnu/${name}";
+              options = ["ro" "bind"];
+            }) [
+              "libcuda.so.1"
+              "libnvidia-encode.so.1"
+              "libnvcuvid.so.1"
+            ];
+        };
+      }
     ];
   };
 
