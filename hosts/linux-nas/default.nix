@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   pkgs-unstable,
@@ -79,8 +80,25 @@
 
   # NOTE: nixpkgs.hostPlatform and allowUnfree are set by the outputs system
 
+  # Quadro P400 (Pascal) for host NVENC transcoding. 580 is the last driver
+  # branch supporting Pascal, and the open kernel modules require Turing or
+  # newer. The console stays on the Matrox iLO adapter, so the NVIDIA card
+  # needs no modesetting.
+  hardware = {
+    graphics.enable = true;
+    nvidia = {
+      package = config.boot.kernelPackages.nvidiaPackages.legacy_580;
+      open = false;
+      nvidiaSettings = false;
+      modesetting.enable = false;
+    };
+  };
+
   # Host-specific service configuration
   services = {
+    # Selects the NVIDIA driver; X itself stays disabled.
+    xserver.videoDrivers = ["nvidia"];
+
     # SSH configuration for remote management
     openssh.settings = {
       PermitRootLogin = lib.mkForce "no";
@@ -363,6 +381,7 @@
       ncdu # Disk usage analyzer
       rsync # File synchronization
       rclone # Cloud storage sync
+      ffmpeg # Media transcoding (NVENC)
       # Disk performance
       zfs
       fio
