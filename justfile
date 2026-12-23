@@ -28,6 +28,9 @@ build:
     #!/usr/bin/env bash
     if [ "{{os_type}}" = "Darwin" ]; then
         darwin-rebuild build --flake .#{{default_system}}
+    elif [ "{{default_system}}" = "oci-nixos" ]; then
+        # No ./result link, which would keep the closure from being collected
+        nixos-rebuild build --no-link --flake .#{{default_system}}
     else
         nixos-rebuild build --flake .#{{default_system}}
     fi

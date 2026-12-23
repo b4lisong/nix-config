@@ -52,10 +52,17 @@
     # Enable multi-user target for proper boot
     targets.multi-user.enable = true;
 
-    # Set global read/write permissions on /srv
+    # Nix rejects a build-dir with any world-writable ancestor, even a sticky
+    # one, so /srv is group-writable instead: members of `users` can still
+    # create top-level entries. The sticky bit stops them from renaming or
+    # replacing entries they do not own, such as the root-owned build scratch.
     tmpfiles.rules = [
-      "d /srv 0777 root root -"
+      "d /srv 1775 root users -"
+      "d /srv/.nix-builds 0711 root root -"
     ];
+
+    # The daemon's build-dir is on /srv, so never start it before the mount.
+    services.nix-daemon.unitConfig.RequiresMountsFor = ["/srv"];
 
     # Rootless Docker's default "builtin" port driver rewrites every published
     # port's source address to the network gateway (until RootlessKit v3), so
@@ -66,7 +73,7 @@
     # Keep the rollback window to the last 5 system generations. Daily upgrades
     # arrive in bursts, so the shared `--delete-older-than 30d` rule can retain
     # a dozen or more closures; nix-collect-garbage can only prune by age, so
-    # trim the system profile by count just before the weekly collection, which
+    # trim the system profile by count just before the daily collection, which
     # then frees the dropped closures. Other profiles keep the 30-day rule.
     services.nix-gc.preStart = ''
       ${config.nix.package.out}/bin/nix-env -p /nix/var/nix/profiles/system --delete-generations +5
@@ -227,12 +234,25 @@
   time.timeZone = lib.mkForce "America/Los_Angeles";
   i18n.defaultLocale = lib.mkForce "en_US.UTF-8";
 
-  # The repo's own Cachix cache. CI pushes what it builds that the public caches
-  # lack, chiefly Hermes Agent (about 25 minutes from source on this host's 4
-  # cores), so upgrades substitute it instead of rebuilding locally.
-  nix.settings = {
-    substituters = lib.mkAfter ["https://b4lisong.cachix.org"];
-    trusted-public-keys = lib.mkAfter ["b4lisong.cachix.org-1:9BLGLTTbM01jwHrBQ8PPtH1FJyltZpqWiN+kzVkrPMY="];
+  nix = {
+    # Overrides the shared weekly schedule; the 30-day age rule still applies.
+    gc.dates = lib.mkForce "daily";
+
+    settings = {
+      # The repo's own Cachix cache. CI pushes what it builds that the public
+      # caches lack, chiefly Hermes Agent (about 25 minutes from source on this
+      # host's 4 cores), so upgrades substitute it instead of rebuilding locally.
+      substituters = lib.mkAfter ["https://b4lisong.cachix.org"];
+      trusted-public-keys = lib.mkAfter ["b4lisong.cachix.org-1:9BLGLTTbM01jwHrBQ8PPtH1FJyltZpqWiN+kzVkrPMY="];
+
+      # Collect garbage during builds when the store's filesystem drops below
+      # min-free, stopping once max-free is available.
+      min-free = 8589934592; # 8 GiB
+      max-free = 16106127360; # 15 GiB
+
+      # Keep build scratch off the root filesystem.
+      build-dir = "/srv/.nix-builds";
+    };
   };
 
   # Unattended upgrades from the CI-validated deployment branch.
@@ -250,8 +270,8 @@
   # The module supplies `--refresh --flake <uri>` itself and only adds
   # `--no-build-output` on the channel code path, so build logs are already
   # captured in the journal without extra flags. Garbage collection is left to
-  # the weekly `nix.gc` timer in modules/nixos/default.nix rather than
-  # `runGarbageCollection`, to avoid a collection run after every upgrade.
+  # the daily `nix.gc` timer (shared module, schedule overridden above) rather
+  # than `runGarbageCollection`, to avoid a collection run after every upgrade.
   system.autoUpgrade = {
     enable = true;
     flake = "github:b4lisong/nix-config/deploy#oci-nixos";

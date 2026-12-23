@@ -32,6 +32,7 @@
   excludes = pkgs.writeText "nas-backup-excludes" ''
     /home/*/.cache/
     /home/*/.local/share/docker/
+    /srv/.nix-builds/
     /srv/.pnpm-store/
     /srv/lost+found/
     node_modules/
