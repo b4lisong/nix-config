@@ -2,10 +2,10 @@
   "platforms": {
     "aarch64-linux": {
       "glibc": {
-        "hash": "sha512-MHgU22Qhau1B+WyNHMdJWsf+IzG8Rd+Qim7bLiN7cillOyiRl8P54u26EA9w9+T9MCl0IXo45gT9acz/I8iHsA==",
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-6452961958821888/linux-arm/cli_linux_arm64.tar.gz"
+        "hash": "sha512-wjXFCoVvxQQ1CBBov+sks092u5U35GdWsPszzl0Qn+50SID0qIC2Pu7A9ICfRjWtHRc8PN3nCnWJW0Xr5rwbRg==",
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6498778992214016/linux-arm/cli_linux_arm64.tar.gz"
       }
     }
   },
-  "version": "1.6.4"
+  "version": "1.6.5"
 }
