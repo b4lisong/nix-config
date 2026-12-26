@@ -40,6 +40,7 @@
   # _restore_plugin_prompt_sections requires the plugin block to end right
   # before the "Conversation started" timestamp line. The parser is unchanged;
   # this moves that one line to sit immediately before the timestamp line.
+  # Two forms of the line are accepted: v1.1.1 passes _ctx_len, v1.0.8 does not.
   # The venv's site-packages/agent is a symlink to the sealed package, so it is
   # replaced by a directory linking every original child except
   # system_prompt.py (rewritten from the original) and __pycache__. The sealed
@@ -47,7 +48,8 @@
   # plugin blocks immediately before the timestamp line; confirm by checking
   # that tests/test_operating_policy.py passes against the unpatched package.
   promptOrderFix = ''
-    pluginLine='    volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent), "after_memory"))'
+    pluginLineOld='    volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent), "after_memory"))'
+    pluginLineNew='    volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent, _ctx_len), "after_memory"))'
     timestampLine='    volatile_parts.append(_timestamp_line(agent))'
     for agentDir in "$out"/lib/python*/site-packages/agent; do
       if [ ! -L "$agentDir" ]; then
@@ -55,6 +57,12 @@
         exit 1
       fi
       sealed=$(readlink -f "$agentDir")
+      if [ "$(grep -cFx -e "$pluginLineOld" -e "$pluginLineNew" "$sealed/system_prompt.py")" != 1 ] ||
+        [ "$(grep -cFx -e "$timestampLine" "$sealed/system_prompt.py")" != 1 ]; then
+        echo "hermes prompt-order fix: expected one plugin line and one timestamp line" >&2
+        exit 1
+      fi
+      pluginLine=$(grep -Fx -e "$pluginLineOld" -e "$pluginLineNew" "$sealed/system_prompt.py")
       unlink "$agentDir"
       mkdir "$agentDir"
       for child in "$sealed"/*; do
