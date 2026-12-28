@@ -22,6 +22,8 @@ in {
   # manifest basename here because the dashboard rejects a shared alias when
   # scanning both roots.
   home.file.".hermes/profiles/hermes-yolo/plugins/conduit_push".source = conduitPush;
+  # Coach links it by the same name, for the same reason.
+  home.file.".hermes/profiles/coach/plugins/conduit_push".source = conduitPush;
 
   services.hermes-agent = {
     # The default profile's link is named nix-managed-<name>; Hermes enables

@@ -176,6 +176,71 @@
     previous_names = ["smart"];
   };
 
+  # Every gateway adapter name. Coach lists them all for two reasons: a platform
+  # missing from platform_toolsets falls back to its default tools, and the
+  # inherited environment can enable an adapter (as it does Telegram) unless
+  # that platform is explicitly disabled. Add new upstream adapters here.
+  coachGatewayPlatforms = [
+    "telegram"
+    "discord"
+    "whatsapp"
+    "whatsapp_cloud"
+    "slack"
+    "signal"
+    "mattermost"
+    "matrix"
+    "email"
+    "sms"
+    "api_server"
+    "webhook"
+    "msgraph_webhook"
+    "bluebubbles"
+    "relay"
+  ];
+  # Not gateway adapters, so these only need their default tools removed.
+  coachLocalPlatforms = ["local" "cli" "desktop" "tui" "cron" "webapp" "web" "acp"];
+
+  # Coach is conversation-only: no toolsets, no automatic memory or skill
+  # upkeep, and only the policy and push plugins. It names what it takes from
+  # sharedSettings so later shared settings do not reach it by default.
+  # Approvals keep the default profile's deny rules, with the mode pinned.
+  hermesCoachProfile = {
+    inherit (sharedSettings) model auth security;
+    agent = {
+      inherit (sharedSettings.agent) reasoning_effort;
+      coding_context = "off";
+      # Empty platform toolsets alone still expose the Conduit plugin and
+      # tool_call, so these toolsets are also disabled by name.
+      disabled_toolsets = ["conduit" "conduit_rooms" "catalog" "desktop_ui" "project"];
+    };
+    approvals = hermesSettings.approvals // {mode = "manual";};
+    # These guards are contributed by hermes-conduit.nix, not sharedSettings.
+    voice.gpt_live = {
+      inherit (hermesSettings.voice.gpt_live) conduit_api_billing conduit_api_daily_calls;
+    };
+    plugins = {
+      inherit (sharedSettings.plugins) disabled;
+      enabled = ["operating-policy" "conduit_push"];
+    };
+    toolsets = [];
+    platform_toolsets = lib.genAttrs (coachGatewayPlatforms ++ coachLocalPlatforms) (_: []);
+    gateway.platforms = lib.genAttrs coachGatewayPlatforms (_: {enabled = false;});
+    auxiliary.background_review.enabled = false;
+    curator.enabled = false;
+    memory = {
+      memory_enabled = false;
+      user_profile_enabled = false;
+      write_approval = true;
+    };
+    skills = {
+      write_approval = true;
+      project_discovery = false;
+      inline_shell = false;
+    };
+  };
+
+  hermesCoachProfileMeta.display_name = "Coach";
+
   # Every profile uses one writable skills directory. Bundled skill sync and
   # Hub installs write to each profile's own skills path, so the default
   # profile's ~/.hermes/skills and each managed named profile's skills path
@@ -309,6 +374,14 @@ in {
       ".hermes/plugins/operating-policy".source = ./operating-policy;
       ".hermes/profiles/hermes-yolo/plugins/operating-policy".source = ./operating-policy;
 
+      # Coach links the same policy plugin. Its private SOUL.md is installed by
+      # hand. Neither the build nor activation requires it, so the operator must
+      # check that it is in place before using the profile.
+      ".hermes/profiles/coach/config.yaml".text = builtins.toJSON hermesCoachProfile;
+      ".hermes/profiles/coach/profile.yaml".text = builtins.toJSON hermesCoachProfileMeta;
+      ".hermes/profiles/coach/.managed".text = "home-manager";
+      ".hermes/profiles/coach/plugins/operating-policy".source = ./operating-policy;
+
       # The old smart profile's state.db and SOUL.md still identify it, so park
       # its gateway with this marker instead of deleting the profile's data.
       ".hermes/profiles/smart/gateway.parked".text = "";
@@ -327,11 +400,29 @@ in {
         ]}
       '';
 
+      # Coach needs the same state directories before its first start. Its parent
+      # is created first because `mkdir -p -m` ignores the mode for parents.
+      hermesCoachProfileState = lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+        run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/coach"}
+        run ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${lib.concatMapStringsSep " " (d: lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/coach/${d}") [
+          "cron"
+          "sessions"
+          "logs"
+          "memories"
+        ]}
+      '';
+
       # Validate every skills path and the shared target before any writes. These
       # checks are read-only, so they also run (and can fail) in a dry run.
+      # An existing Coach directory must already be a real, user-owned directory
+      # with mode 0700; an unsafe one is rejected, never chmodded.
       hermesSharedSkillsCheck = lib.hm.dag.entryBefore ["writeBoundary"] ''
         ${sharedSkillsGuard}
         hermesSkillsCheck
+        coachDir=${lib.escapeShellArg "${config.home.homeDirectory}/.hermes/profiles/coach"}
+        if [ -L "$coachDir" ] || [ -e "$coachDir" ]; then
+          hermesSkillsDir "$coachDir" 8#077 700
+        fi
       '';
 
       # Create only the missing links; an exact existing link is left alone. The
@@ -353,8 +444,12 @@ in {
     # Activation writes config.yaml, not the unit, so a settings change alone
     # would not restart the gateway. Hashing the Webapp settings into the unit
     # makes a change to them restart it on switch.
+    # The Coach config is hashed too, so deploying Coach, or changing its config
+    # later, restarts this existing gateway service and interrupts the other
+    # profiles it serves.
     Unit.X-Restart-Triggers = [
       (builtins.hashString "sha256" (builtins.toJSON hermesSettings.webapp))
+      (builtins.hashString "sha256" (builtins.toJSON hermesCoachProfile))
     ];
     Service = adminAgentService;
   };
