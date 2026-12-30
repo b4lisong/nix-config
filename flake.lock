@@ -32,11 +32,11 @@
         "nixpkgs-darwin": "nixpkgs-darwin_2"
       },
       "locked": {
-        "lastModified": 1798285331,
-        "narHash": "sha256-7BLCrtGm2Pl2CkjhadJaiKNC1uut7+gR3EhM4NMafcQ=",
+        "lastModified": 1798650744,
+        "narHash": "sha256-k/SMjUG3cMUy02qsM+pENz/yuCqQIUsUydfbVURpspA=",
         "owner": "sadjow",
         "repo": "codex-cli-nix",
-        "rev": "9f61f738b8bcfff31adc98688ed7a5bc61288afe",
+        "rev": "07e29040dbc93b1afa16e5c02235b0c72ffbb583",
         "type": "github"
       },
       "original": {
